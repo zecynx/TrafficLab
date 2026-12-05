@@ -1,0 +1,346 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
+import { useAuthStore, type UserRole } from "../stores/auth";
+import UiBadge from "../ui/UiBadge.vue";
+import UiButton from "../ui/UiButton.vue";
+
+interface NavItem {
+  key: "home" | "members" | "tokens" | "audit";
+  to: string;
+  roles: readonly UserRole[] | null;
+  /**
+   * Admin pages land in Task 11. Until their routes exist the entry stays a
+   * non-clickable placeholder instead of a dead link.
+   */
+  planned?: boolean;
+}
+
+const NAV_ITEMS: readonly NavItem[] = [
+  { key: "home", to: "/", roles: null },
+  { key: "members", to: "/admin/members", roles: ["tenant_admin"], planned: true },
+  { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"], planned: true },
+  { key: "audit", to: "/admin/audit", roles: ["tenant_admin"], planned: true },
+];
+
+const { t } = useI18n();
+const router = useRouter();
+const auth = useAuthStore();
+
+const loggingOut = ref(false);
+
+/**
+ * Role filtering is a UX affordance only; the API enforces authorization.
+ */
+const visibleNav = computed(() =>
+  NAV_ITEMS.filter(
+    (item) =>
+      item.roles === null ||
+      (auth.role !== null && item.roles.includes(auth.role)),
+  ),
+);
+
+const roleLabel = computed(() =>
+  auth.role === null ? "" : t(`layout.role.${auth.role}`),
+);
+
+const userInitial = computed(() => {
+  const source = auth.user?.name.trim() || auth.user?.email || "";
+  return source === "" ? "?" : source.slice(0, 1).toUpperCase();
+});
+
+async function onLogout(): Promise<void> {
+  if (loggingOut.value) return;
+  loggingOut.value = true;
+  try {
+    await auth.logout();
+    await router.push({ path: "/login", replace: true });
+  } finally {
+    loggingOut.value = false;
+  }
+}
+</script>
+
+<template>
+  <div class="app-shell">
+    <header class="app-topbar">
+      <RouterLink class="app-brand" to="/">{{ t("layout.brand") }}</RouterLink>
+      <div class="app-topbar__spacer" />
+
+      <details v-if="auth.isAuthenticated && auth.user" class="app-user">
+        <summary class="app-user__summary" :aria-label="t('layout.userMenu')">
+          <span class="app-user__avatar" aria-hidden="true">
+            {{ userInitial }}
+          </span>
+          <span class="app-user__name">{{ auth.user.name }}</span>
+          <span class="app-user__caret" aria-hidden="true">▾</span>
+        </summary>
+        <div class="app-user__menu">
+          <div class="app-user__identity">
+            <span class="app-user__email">{{ auth.user.email }}</span>
+            <span v-if="auth.tenant" class="app-user__tenant">
+              {{ auth.tenant.name }}
+            </span>
+          </div>
+          <UiBadge v-if="auth.role" variant="accent">{{ roleLabel }}</UiBadge>
+          <UiButton
+            variant="ghost"
+            size="sm"
+            block
+            :loading="loggingOut"
+            @click="onLogout"
+          >
+            {{ t("layout.logout") }}
+          </UiButton>
+        </div>
+      </details>
+
+      <RouterLink v-else class="app-login" to="/login">
+        {{ t("layout.login") }}
+      </RouterLink>
+    </header>
+
+    <div class="app-body">
+      <aside class="app-sidebar">
+        <nav :aria-label="t('layout.menu')">
+          <ul class="app-nav">
+            <li v-for="item in visibleNav" :key="item.key">
+              <RouterLink
+                v-if="!item.planned"
+                class="app-nav__link"
+                :to="item.to"
+              >
+                {{ t(`layout.nav.${item.key}`) }}
+              </RouterLink>
+              <span v-else class="app-nav__link app-nav__link--planned">
+                {{ t(`layout.nav.${item.key}`) }}
+                <UiBadge variant="neutral">
+                  {{ t("layout.nav.comingSoon") }}
+                </UiBadge>
+              </span>
+            </li>
+          </ul>
+        </nav>
+      </aside>
+
+      <main class="app-main">
+        <RouterView />
+      </main>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.app-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 56px;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.app-brand {
+  color: var(--fg);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.app-brand:hover {
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.app-topbar__spacer {
+  flex: 1;
+}
+
+.app-login {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.app-user {
+  position: relative;
+}
+
+.app-user__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--fg-muted);
+  cursor: pointer;
+  list-style: none;
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
+}
+
+.app-user__summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-user__summary:hover,
+.app-user[open] .app-user__summary {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+  color: var(--fg);
+}
+
+.app-user__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.app-user__name {
+  max-width: 160px;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-user__caret {
+  color: var(--fg-subtle);
+  font-size: 10px;
+}
+
+.app-user__menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 220px;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+}
+
+.app-user__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-user__email {
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-user__tenant {
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+
+.app-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.app-sidebar {
+  padding: var(--space-4) var(--space-3);
+  border-right: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.app-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-nav__link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.app-nav__link:hover {
+  background: var(--bg-subtle);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.app-nav__link.router-link-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.app-nav__link--planned {
+  cursor: default;
+}
+
+.app-nav__link--planned:hover {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.app-nav__link--planned .ui-badge {
+  margin-left: auto;
+}
+
+.app-main {
+  min-width: 0;
+  padding: var(--space-6) var(--space-5);
+}
+
+@media (max-width: 720px) {
+  .app-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .app-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+</style>

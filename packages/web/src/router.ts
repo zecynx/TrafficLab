@@ -1,26 +1,38 @@
 import { defineComponent, h } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
-import type { RouteLocationNormalized, RouteLocationRaw } from "vue-router";
+import type {
+  RouteLocationNormalized,
+  RouteLocationRaw,
+  RouteRecordRaw,
+} from "vue-router";
 import { useI18n } from "vue-i18n";
+import AppLayout from "./layouts/AppLayout.vue";
+import ForbiddenPage from "./pages/ForbiddenPage.vue";
+import LoginPage from "./pages/LoginPage.vue";
+import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
 
 /** Paths that never require a session. */
-const PUBLIC_PATHS = new Set(["/", "/login", "/setup"]);
+const PUBLIC_PATHS = new Set(["/", "/login", "/setup", "/403"]);
 
 const HomeView = defineComponent({
   name: "HomeView",
   setup() {
     const { t } = useI18n();
     return () =>
-      h("main", { style: { maxWidth: "720px", margin: "0 auto", padding: "48px 24px" } }, [
-        h("h1", { style: { margin: "0 0 8px" } }, t("page.home.title")),
-        h("p", { style: { margin: "0 0 4px" } }, t("page.home.description")),
-        h(
-          "p",
-          { style: { margin: "0", color: "var(--fg-muted)" } },
-          t("page.home.placeholder"),
-        ),
-      ]);
+      h(
+        "section",
+        { style: { maxWidth: "720px", margin: "0 auto" } },
+        [
+          h("h1", { style: { margin: "0 0 8px" } }, t("page.home.title")),
+          h("p", { style: { margin: "0 0 4px" } }, t("page.home.description")),
+          h(
+            "p",
+            { style: { margin: "0", color: "var(--fg-muted)" } },
+            t("page.home.placeholder"),
+          ),
+        ],
+      );
   },
 });
 
@@ -28,11 +40,32 @@ const HomeView = defineComponent({
  * Extend this list in later tasks: setup/login pages and the authenticated
  * app shell add their own route records here.
  */
-export const routes = [
+export const routes: RouteRecordRaw[] = [
   {
     path: "/",
-    name: "home",
-    component: HomeView,
+    component: AppLayout,
+    children: [
+      {
+        path: "",
+        name: "home",
+        component: HomeView,
+      },
+    ],
+  },
+  {
+    path: "/setup",
+    name: "setup",
+    component: SetupPage,
+  },
+  {
+    path: "/login",
+    name: "login",
+    component: LoginPage,
+  },
+  {
+    path: "/403",
+    name: "forbidden",
+    component: ForbiddenPage,
   },
 ];
 
