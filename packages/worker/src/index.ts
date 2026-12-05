@@ -7,6 +7,7 @@ import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
 import { eventRoutes } from "./routes/events";
+import { handleEventIngestBatch } from "./queues/event-ingest";
 
 const app = new Hono<AppEnv>();
 
@@ -56,4 +57,9 @@ app.route("/api/audit-logs", auditRoutes);
 app.route("/api/events", eventRoutes);
 
 export { app };
-export default { fetch: app.fetch } satisfies ExportedHandler<Env>;
+export default {
+  fetch: app.fetch,
+  queue(batch, env) {
+    return handleEventIngestBatch(batch, env);
+  },
+} satisfies ExportedHandler<Env>;
