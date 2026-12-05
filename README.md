@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M2）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 在此基础上交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架。事件上报、统计报告与姐妹项目联动依次在 M3–M5 落地。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M3）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /api/events` 别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。统计报告（显著性/SRM/guardrail/决策流）在 M4 落地，姐妹项目联动在 M5。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 详细设计见 [docs/2026-12-05-traffic-lab-design.md](docs/2026-12-05-traffic-lab-design.md)。
 
@@ -32,7 +32,12 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | TypeScript SDK | M2 已交付 | `@trafficlab/sdk`（`packages/sdk`），拉取配置后本地分桶、零运行时依赖 |
 | 分配 Playground | M2 已交付 | `/playground`：粘贴 unit_id，批量预览桶号/实验/变体/payload |
 | MCP server | M2 已交付（骨架） | `@trafficlab/mcp`（`packages/mcp`），启动时从动作目录动态生成工具 |
-| 事件上报、统计报告 | M3–M4 计划 | 曝光与指标、显著性/SRM/guardrail、决策流 |
+| 事件管线 | M3 已交付 | `event.ingest`（单批 ≤500，行级容错）/ `POST /api/events` 别名 → Queue `event-ingest` 消费（`event_id` 去重、归属解析、UTC 日粒度 rollup） |
+| 指标定义与挂载 | M3 已交付 | `metric.*`；rate / count / mean 三种口径、方向与 guardrail；实验级挂载且恰好一个主指标（`/metrics`、实验详情指标区） |
+| 聚合回传 | M3 已交付 | `event.backfill`（单批 ≤1000 行）；同 `batch_id` 覆盖写，重算重发不双计 |
+| 原始事件 Webhook | M3 已交付 | `event.setWebhook` / `event.getWebhook`；Queue 消费后 best-effort 转发，失败仅日志 |
+| 去重清理 | M3 已交付 | Cron `37 3 * * *` 每天清理 7 天前的 `event_dedup` 行，并写系统审计 |
+| 统计报告 | M4 计划 | 基于 rollup 的 uplift、显著性/SRM/guardrail 与决策流 |
 | 姐妹项目联动 | M5 计划 | QueryJudge 逐变体测评、SearchBadcase 逐变体 badcase 对比 |
 
 ## 架构：命令层为中心
@@ -66,14 +71,15 @@ MCP server ───┘         （同一动作契约）              │
 - **多租户行级隔离**：所有业务表带 `tenant_id`，`Actor` 携带租户与角色；跨租户访问与不存在统一返回 `404`。
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
 - **认证**：登录会话存 KV（`tl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`tl_…`，只存哈希，每人上限 20 个有效 token，已撤销的不计入）。
-- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`。
+- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`；M3 增加 `metric.create` / `metric.list` / `metric.get` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach` 与 `event.ingest` / `event.backfill` / `event.setWebhook` / `event.getWebhook`。
+- **异步管线**：`event.ingest` 只做行级校验并把有效行投递到 Queue，不直接写 rollup；Queue consumer（`packages/worker/src/queues/event-ingest.ts`）负责去重、归属与聚合，Cron（`packages/worker/src/cron/cleanup.ts`）负责过期去重记录清理。`POST /api/events` 是 `event.ingest` 的薄别名，校验、权限、审计与响应完全一致。
 
 仓库结构：
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计 |
-| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验与分配 Playground |
+| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、事件 Queue 消费者与 Cron 清理 |
+| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验、指标库与分配 Playground |
 | `packages/sdk` | `@trafficlab/sdk`：零运行时依赖的 TypeScript 本地分桶 SDK |
 | `packages/mcp` | `@trafficlab/mcp`：stdio MCP server，启动时从动作目录生成工具 |
 | `bucketing-vectors` | 冻结的跨语言测试向量（`v1.json`，100 组） |
@@ -81,15 +87,16 @@ MCP server ───┘         （同一动作契约）              │
 
 ## 快速开始
 
-前置：Node.js ≥ 20（Vite 7 实际要求 20.19+，见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。本地开发使用 Miniflare 模拟的 D1 / KV，不需要联网。
+前置：Node.js ≥ 20（Vite 7 实际要求 20.19+，见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。本地开发使用 Miniflare 模拟的 D1 / KV / Queue，不需要联网。
 
 ```bash
 # 1. 安装依赖
 pnpm install
 
-# 2. 创建 Cloudflare 资源（一次性）
+# 2. 创建 Cloudflare 资源（一次性；仅部署到自己的账号时需要，本地 Miniflare 会模拟 D1/KV/Queue）
 pnpm --filter worker exec wrangler d1 create trafficlab                 # → database_id
 pnpm --filter worker exec wrangler kv namespace create SESSIONS        # → id
+pnpm --filter worker exec wrangler queues create event-ingest          # 事件管线队列
 ```
 
 把上一步输出的 id 回填到 `packages/worker/wrangler.toml`（`database_name` 保持与远程资源名一致）：
@@ -122,13 +129,17 @@ pnpm --filter worker dev
 pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 ```
 
-首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。M1–M2 没有 secrets，本地开发无需创建 `.dev.vars`；后续里程碑引入姐妹项目连接器后再用 `wrangler secret put` 配置加密主密钥。
+首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。M1–M3 没有 secrets，本地开发无需创建 `.dev.vars`；后续里程碑引入姐妹项目连接器后再用 `wrangler secret put` 配置加密主密钥。
 
 ## 部署
 
-生产部署按「先迁移、再构建、最后发布」的顺序执行，保证代码与 schema 一起上线：
+生产部署按「先迁移、再构建、最后发布」的顺序执行，保证代码与 schema 一起上线。首次部署还需一次性创建事件管线队列（`wrangler.toml` 已声明 producer/consumer，队列不存在时部署会失败；`deploy.sh` 不会自动创建）：
 
 ```bash
+# 一次性：创建事件管线队列
+pnpm --filter worker exec wrangler queues create event-ingest
+
+# 迁移 → 构建前端 → 发布 Worker
 bash packages/worker/scripts/deploy.sh
 ```
 
@@ -146,7 +157,11 @@ bash packages/worker/scripts/deploy.sh
 | --- | --- | --- | --- |
 | D1 数据库 | `DB` / `trafficlab` | 业务数据（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create trafficlab` |
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
+| Queue | `EVENTS_QUEUE` / `event-ingest` | 事件上报缓冲；producer 与 consumer 同队列（`max_batch_size = 10`、`max_retries = 3`） | `wrangler queues create event-ingest` |
+| Cron Trigger | `37 3 * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行 | `wrangler.toml` 的 `[triggers]`，部署后自动生效 |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
+
+> **Cron 去重清理**：`wrangler.toml` 声明 `crons = ["37 3 * * *"]`，Cloudflare 每天 03:37 UTC 触发 `packages/worker/src/cron/cleanup.ts`。它按 500 行一批删除 `created_at` 早于 7 天（`604800` 秒）的 `event_dedup` 记录，并在 `audit_logs` 写一条 `system.dedup_cleanup` 审计（`tenant_id = "system"`，记录删除行数）。该清理只影响去重窗口，不删除 rollup；Cron 无需额外资源或手动配置。
 
 ### CI 自动部署
 
@@ -156,7 +171,7 @@ bash packages/worker/scripts/deploy.sh
 - `test` 与 `build-web` 两个 job 均已通过；
 - 仓库配置了 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。缺失时 job 会打印提示并跳过部署，不会让 CI 变红。
 
-部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行。tag 部署直接使用 `packages/worker/wrangler.toml` 中**已提交**的配置，因此真实的（非 secrets 的）D1 `database_id` 与 KV namespace `id` 必须回填并提交到该文件（或在 CI 中注入覆盖）；secrets（如 API token）仍只走 `wrangler secret`。发版示例：
+部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行。tag 部署直接使用 `packages/worker/wrangler.toml` 中**已提交**的配置，因此真实的（非 secrets 的）D1 `database_id` 与 KV namespace `id` 必须回填并提交到该文件（或在 CI 中注入覆盖）；secrets（如 API token）仍只走 `wrangler secret`。`event-ingest` 队列是一次性资源，CI 不会自动创建，首次 tag 部署前请先执行 `wrangler queues create event-ingest`。发版示例：
 
 ```bash
 git tag v0.1.0
@@ -233,6 +248,155 @@ const batch = await trafficlab.getAssignments(["user-1", "user-2", "user-3"]);
 
 **一致性承诺**：SDK 是独立实现（不 import Worker 代码），但哈希、区间、`unallocated` 与 `null` 语义逐条对齐 [docs/bucketing-spec.md](docs/bucketing-spec.md)，并在测试中逐行校验 [bucketing-vectors/v1.json](bucketing-vectors/v1.json) 的 100 条向量。更多细节见 [packages/sdk/README.md](packages/sdk/README.md)。
 
+### 事件上报
+
+曝光（`exposure`）与业务指标事件都经同一入口上报。端点有两个等价写法：
+
+- `POST /api/events`（薄别名）
+- `POST /api/actions/event.ingest`（动作名）
+
+两者走同一套认证、校验、权限与审计：Bearer API token 或浏览器会话均可，`tenant_admin` / `experimenter` / `viewer` 都可上报。单请求 1–500 个事件，有效行合并成一条 Queue 消息投递，**原始事件不落 D1**；Queue consumer 按 UTC 日聚合成 rollup，若需要原始流请配置 [Webhook 转发](#事件-webhook-转发)。
+
+**事件字段**
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `unit_id` | string | 是 | 分桶单元 id，例如 `user-42` |
+| `experiment_id` | string | 是 | 实验 id；必须属于当前租户，否则该行记为 `unknown_experiment` |
+| `variant_id` | string | 否 | **变体 key**（不是变体名称或数据库 id），即 assignment API / SDK 返回的 `variant_key`；缺省或与本实验变体不匹配时，消费端按分桶规范现算归属 |
+| `config_version` | integer ≥ 0 | 否 | 上报时使用的配置版本；随事件透传，v1 的 rollup 不按版本切片 |
+| `event_id` | string | 否 | 幂等键；携带时在 7 天去重窗口内同一 id 只计一次 |
+| `event_name` | string | 是 | 事件名，例如 `exposure`、`click`、`purchase` |
+| `ts` | integer > 0 | 是 | Unix **毫秒**时间戳；聚合日按 UTC 切分 |
+| `props` | object | 否 | 自定义负载；`mean` 指标从中读取数值（默认 `props.value`） |
+
+**`variant_id` / 归属语义**：显式 `variant_id` 命中本实验的变体 key 时直接采信（即使实验不是 `running`，例如已 `paused`，只要该 key 仍存在）；缺省或不匹配时，consumer 用 `hash(unit_id + ":" + layer_id + ":" + salt)` 对**当前 live 配置**现算归属，且只有 `status = "running"` 的实验参与现算。现算基于当前配置而非上报时的 `config_version`，配置漂移会造成归属偏差，因此建议上报方始终携带 assignment 返回的 `variant_key` 与 `config_version`。
+
+**`event_id` 去重与 at-most-once after claim**：携带 `event_id` 时，consumer 先用 `INSERT OR IGNORE ... RETURNING` 在 `event_dedup` 中「先到先得」地认领 id，重复投递的同 id 事件会被跳过而不重复计数。**认领是消费前不可回滚的一步：一旦某个 `event_id` 被认领，本次消费后续发生任何失败（D1 错误、超时、实例被回收等），该 id 已被永久花掉；Queue 重试重新投递消息时看不到任何可认领的 id，会直接 ack，这些已认领的事件不会被补算（同批未携带 `event_id` 的事件仍会重算）。** 也就是说，链路在「认领之后」是 at-most-once，而不是 at-least-once。需要更强投递保证时，请在业务侧以 `event_id` 做端到端对账，并对确认缺失的聚合用 `event.backfill` 补齐。未携带 `event_id` 的事件在极端重试场景下可能被重复计数（at-least-once）；去重窗口为 7 天，由 Cron 清理。
+
+**行级容错**：单行校验失败不会让整个请求失败，只会计入 `invalid` 并最多回显 3 条 `invalid_samples`（`index` 为提交数组中的零基下标）。有效行照常入队。
+
+```bash
+curl -sS https://trafficlab.example.com/api/events \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "events": [
+      {
+        "unit_id": "user-42",
+        "experiment_id": "<experiment-id>",
+        "variant_id": "control",
+        "config_version": 3,
+        "event_id": "exposure-user-42-2026-12-05",
+        "event_name": "exposure",
+        "ts": 1764973200000,
+        "props": { "page": "search" }
+      },
+      {
+        "unit_id": "user-43",
+        "experiment_id": "<experiment-id>",
+        "event_name": "click",
+        "ts": 1764973201000
+      },
+      { "event_name": "click", "ts": 1764973202000 }
+    ]
+  }'
+```
+
+响应（第 3 行缺 `unit_id`，被行级拒绝）：
+
+```json
+{
+  "accepted": 2,
+  "invalid": 1,
+  "invalid_samples": [{ "index": 2, "reason": "missing_unit_id" }]
+}
+```
+
+行级错误码：`invalid_event`、`missing_unit_id`、`missing_experiment_id`、`missing_event_name`、`invalid_ts`、`invalid_variant_id`、`invalid_config_version`、`invalid_event_id`、`invalid_props`、`unknown_experiment`。批次信封本身（空数组、超过 500 条、缺 `events`）返回 `400 invalid_params`；全无效批次返回 200、`accepted = 0`，且不投递 Queue。
+
+### 聚合回传
+
+接入方若已在自己的日志里算好聚合值，可用 `event.backfill` 回传，而不必重放原始事件。仅 `tenant_admin` / `experimenter` 可调用。单批 1–1000 行，`batch_id` 长度 1–64。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `batch_id` | string | 是 | 本批次的幂等标识；相同 `batch_id` 落在同一个 `source = "backfill:<batch_id>"` |
+| `experiment_id` | string | 是 | 当前租户下的实验 id，否则 `unknown_experiment` |
+| `variant_key` | string（1–32） | 是 | 变体 key；自由字符串，允许回传已删除的历史变体，但需与报告中使用的 key 一致 |
+| `metric_id` | string | 是 | 当前租户下的指标 id，否则 `unknown_metric` |
+| `day` | string | 是 | UTC 日期 `YYYY-MM-DD`（会校验真实日历日） |
+| `numerator` | number | 是 | 有限数值 |
+| `denominator` | number | 是 | 有限数值 |
+
+**覆盖写与 `written` 口径**：
+
+- 同一 `batch_id` 重发是**覆盖写**（`ON CONFLICT DO UPDATE`，用新值替换旧值），因此「重算 → 用同一 `batch_id` 重发」是幂等的，不会双计。**覆盖只作用于本批实际提交的键**：若重算后某些 `(experiment, variant, metric, day)` 键消失，旧批次遗留的对应行不会被自动删除。
+- 不同 `batch_id` 是不同的 `source`，报告层（M4）会**跨 source 求和**；对同一份数据换一个 `batch_id` 重发会重复计数。`event.ingest` 的实时聚合单独存于 `source = "ingest"`，与回传数据相加。
+- 响应中的 `written` 是**去重后的 rollup 键数**，不是提交行数：同一批次内 `(experiment_id, variant_key, metric_id, day)` 完全相同的多行会合并，最后一行生效（末值覆盖），只计一次。
+- `invalid` / `invalid_samples` 与事件上报同构（最多回显 3 条）。回传错误码另有：`invalid_row`、`invalid_variant_key`、`missing_metric_id`、`invalid_day`、`invalid_numerator`、`invalid_denominator`、`unknown_metric`。
+
+```bash
+curl -sS https://trafficlab.example.com/api/actions/event.backfill \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "batch_id": "warehouse-2026-12-05",
+    "rows": [
+      {
+        "experiment_id": "<experiment-id>",
+        "variant_key": "control",
+        "metric_id": "<metric-id>",
+        "day": "2026-12-05",
+        "numerator": 120,
+        "denominator": 4000
+      },
+      {
+        "experiment_id": "<experiment-id>",
+        "variant_key": "treatment",
+        "metric_id": "<metric-id>",
+        "day": "2026-12-05",
+        "numerator": 156,
+        "denominator": 3980
+      }
+    ]
+  }'
+```
+
+```json
+{ "written": 2, "invalid": 0, "invalid_samples": [] }
+```
+
+### 指标口径
+
+指标（Metric）是租户级可复用的定义，挂载到实验后才参与聚合。Web 端在「指标库」（`/metrics`）维护定义，在实验详情页挂载；也可直接调用 `metric.*` 动作。三种聚合口径：
+
+| `aggregation` | 分子 | 分母 | 典型用途 |
+| --- | --- | --- | --- |
+| `rate` | `event_name` 的事件计数 | `denominator_event` 的事件计数（默认 `exposure`） | 点击率、转化率等事件比例 |
+| `count` | `event_name` 的事件计数 | `denominator_event` 的事件计数（默认 `exposure`） | 人均次数 = count / 曝光计数 |
+| `mean` | `event_name` 且 `props[value_path]`（默认 `value`）为数值的取值之和 | 参与求和的数值事件行数 | 客单价、时长等连续值均值 |
+
+> **count v1 近似声明**：`count` 的分母使用 `exposure` **事件计数**近似「曝光 unit 数」。同一 unit 在同一天多次曝光会重复进入分母，因此 `count / denominator` 是近似的「人均次数」；按 unit 去重的精确口径在 backlog，M3 不提供。`rate` 的分子分母都是事件计数，不受该近似影响。
+
+补充语义：
+
+- 聚合在 Queue consumer 内按事件时间写入 `rollups`，键为 `(experiment, variant_key, metric, day, source)`，日边界固定 UTC；`ingest` 行累加，`backfill` 行覆盖，报告层（M4）按设计跨 source 求和。
+- `rate` / `count` 对每个事件检查 `event_name` 与 `denominator_event`，分别给分子、分母加 1（同一事件可以同时命中两者）；`mean` 只累计数值行，缺失或非数值（含字符串数字）的行被忽略。
+- `denominator_event` 与 `value_path` 建指标时可覆盖，分别默认 `exposure` 与 `props.value`；事件映射字段（`event_name` / `aggregation` / `denominator_event` / `value_path`）创建后不可修改——`metric.update` 只允许改名称、方向与 guardrail，避免静默改变已有 rollup 的含义。
+- 实验一旦挂载指标就恰好有一个主指标：首个挂载自动成为主指标，之后 `metric.attach` 可显式提升并原子降级旧主指标；直接 detach 主指标返回 `409 primary_detach_blocked`。指标被实验挂载或已有历史 rollup 时不可删除（`409 metric_in_use`）。
+- `direction` 为 `higher_better` / `lower_better`，`is_guardrail` 标记护栏指标；两者在 M3 只做元数据，显著性/guardrail 判定与报告计算在 M4。
+- 指标值目前只写入 rollup，**M3 没有报告查询端点或报告 UI**；数据从接入当天起持续累积，供 M4 报告消费。
+
+### 事件 Webhook 转发
+
+需要原始事件流（例如落到自己的数仓）时，管理员可配置租户级 webhook：
+
+- `event.setWebhook`，入参 `{ "url": "https://..." }` 设置；`{ "url": null }` 停用并删除配置。仅 `tenant_admin`。
+- `event.getWebhook` 返回 `{ "url": string | null }`，仅 `tenant_admin`。
+- Queue consumer 在去重与 rollup 写入之后，把本次消费中**成功去重、且实验属于该租户**的原始事件按租户分批 `POST` 为 JSON 数组（即事件对象数组，与上报字段一致）；重复事件与未知实验不会转发。
+- 投递是 **best-effort**：10 秒超时，网络错误、超时、非 2xx 只记日志，不重试，也不影响 rollup。**接收方必须按 `event_id` 自行幂等**，并对缺失 `event_id` 的事件容忍重复。
+
 ### MCP
 
 `packages/mcp` 提供 stdio MCP server（包名 `@trafficlab/mcp`），把 TrafficLab 命令层暴露给 Claude Code、Cursor、Codex 等 Agent。它不重写业务逻辑、不绕过权限：所有请求带 API token 转发给 Worker，角色检查、租户隔离、zod 校验与审计仍在 Worker 执行。
@@ -281,7 +445,7 @@ env = { TRAFFICLAB_BASE_URL = "https://trafficlab.example.com", TRAFFICLAB_API_T
 
 > 当前 `@trafficlab/mcp` 也是 workspace 私有包（`private: true`），尚未发布到 npm。本地联调先执行 `pnpm --filter @trafficlab/mcp build`，再把上面的 `npx -y @trafficlab/mcp` 换成 `node /path/to/TrafficLab/packages/mcp/dist/index.js`；发布到 npm 后 `npx` 命令即可直接使用。
 
-**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M2 可直接使用 `layer_list`、`layer_create`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign` 等工具。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
+**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M3 可直接使用 `layer_list`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign`、`metric_create`、`metric_attach`、`event_ingest`、`event_backfill` 等工具。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
 
 ## 开发与验证
 
@@ -293,11 +457,16 @@ pnpm --filter @trafficlab/sdk build                  # SDK 产物（dist/）
 pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/）
 ```
 
-## 已知限制（M2）
+## 已知限制（M3）
 
-- assignment API 与 Playground 是纯读、无副作用；曝光记录与统计报表要到 M3–M4 才落地，当前不会自动记录谁看到了哪个变体。
-- 只有 `status = "running"` 的实验参与分配；`draft` / `paused` / `concluded` 即使保留区间也不命中。`experiment.archive` 会释放区间并保留历史，只有 `experiment.delete` 才会真正删除实验及其变体/配置版本。
-- SDK 目前仅提供 TypeScript，且一个 `TrafficLabClient` 对应一个 layer；配置通过拉取 + 轮询更新，没有 server push。
+- 事件已可上报并聚合，但数据只写进 rollup；**M3 没有报告查询端点或报告 UI**，uplift、显著性、SRM、guardrail 判定与决策流仍属 M4。
+- 事件链路在 dedup 认领之后是 **at-most-once**：认领后任何失败都会永久花掉该 `event_id`，Queue 重试看到空认领集会直接 ack，已认领的事件不会被补算；未携带 `event_id` 的事件则可能 at-least-once 重复计数。需要强对账时请用 `event_id` 在接收侧兜底。
+- `count` 的分母用 `exposure` 事件计数近似曝光 unit 数，同一 unit 多次曝光会重复计数；按 unit 去重的精确口径在 backlog。
+- 原始事件不落 D1；webhook 是 best-effort（10 秒超时、失败仅日志、不重试），接收方需按 `event_id` 幂等。
+- rollup 键不含 `config_version`，v1 不做逐版本切片；`config_version` 仅随事件透传。
+- assignment API 与 Playground 是纯读、无副作用；是否重新记录曝光由接入方通过事件上报自行决定，assignment 本身不会自动写曝光。
+- 只有 `status = "running"` 的实验参与分配（assignment / SDK / Playground）；事件归属在缺少显式 `variant_id` 时也只对 running 实验现算，显式且命中变体 key 的 `variant_id` 不受此限。`experiment.archive` 会释放区间并保留历史，只有 `experiment.delete` 才会真正删除实验及其变体/配置版本。
+- SDK 目前仅提供 TypeScript，且一个 `TrafficLabClient` 对应一个 layer；配置通过拉取 + 轮询更新，没有 server push。SDK 不包含事件上报方法，接入方需按本文档自行 POST 事件。
 - MCP 是 stdio server 骨架，工具集合等于动作目录减去 session-only 动作；HTTP/托管 MCP 与 M6 的全量工具尚未交付。
 - `member.resetPassword` 不会吊销目标用户已登录的会话；现有会话最多仍可存活 7 天（会话 TTL）。后续里程碑将引入按用户的 session versioning，使密码重置立即失效所有已签发会话。
 
