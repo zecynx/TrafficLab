@@ -1,8 +1,10 @@
 import { DrizzleQueryError } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Env } from "./env";
+import type { AppEnv } from "./middleware/auth";
+import { authRoutes, setupRoutes } from "./routes/auth";
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<AppEnv>();
 
 /**
  * `instanceof` can fail when duplicate copies of drizzle-orm are bundled
@@ -41,6 +43,9 @@ app.onError((err, c) => {
 });
 
 app.get("/api/health", (c) => c.json({ ok: true }));
+
+app.route("/api/setup", setupRoutes);
+app.route("/api/auth", authRoutes);
 
 export { app };
 export default { fetch: app.fetch } satisfies ExportedHandler<Env>;
