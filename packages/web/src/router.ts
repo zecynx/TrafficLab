@@ -7,6 +7,8 @@ import type {
 } from "vue-router";
 import { useI18n } from "vue-i18n";
 import AppLayout from "./layouts/AppLayout.vue";
+import ExperimentDetailPage from "./pages/ExperimentDetailPage.vue";
+import ExperimentsPage from "./pages/ExperimentsPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LayersPage from "./pages/LayersPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
@@ -66,6 +68,16 @@ export const routes: RouteRecordRaw[] = [
         path: "layers",
         name: "layers",
         component: LayersPage,
+      },
+      {
+        path: "experiments",
+        name: "experiments",
+        component: ExperimentsPage,
+      },
+      {
+        path: "experiments/:id",
+        name: "experiment-detail",
+        component: ExperimentDetailPage,
       },
       {
         path: "playground",

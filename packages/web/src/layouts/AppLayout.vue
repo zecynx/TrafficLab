@@ -7,7 +7,14 @@ import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
 
 interface NavItem {
-  key: "home" | "layers" | "playground" | "members" | "tokens" | "audit";
+  key:
+    | "home"
+    | "layers"
+    | "experiments"
+    | "playground"
+    | "members"
+    | "tokens"
+    | "audit";
   to: string;
   roles: readonly UserRole[] | null;
 }
@@ -15,6 +22,7 @@ interface NavItem {
 const NAV_ITEMS: readonly NavItem[] = [
   { key: "home", to: "/", roles: null },
   { key: "layers", to: "/layers", roles: null },
+  { key: "experiments", to: "/experiments", roles: null },
   { key: "playground", to: "/playground", roles: null },
   { key: "members", to: "/admin/members", roles: ["tenant_admin"] },
   { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"] },
@@ -292,7 +300,7 @@ async function onLogout(): Promise<void> {
   text-decoration: none;
 }
 
-.app-nav__link.router-link-exact-active {
+.app-nav__link.router-link-active {
   background: var(--accent-soft);
   color: var(--accent);
 }
