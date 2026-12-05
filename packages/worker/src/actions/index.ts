@@ -28,6 +28,7 @@ import {
   startExperiment,
   updateExperiment,
 } from "./experiment";
+import { assignmentAssign, assignmentConfig } from "./assignment";
 
 registerAction(createToken);
 registerAction(listTokens);
@@ -48,6 +49,9 @@ registerAction(pauseExperiment);
 registerAction(resumeExperiment);
 registerAction(concludeExperiment);
 registerAction(archiveExperiment);
+
+registerAction(assignmentConfig);
+registerAction(assignmentAssign);
 
 registerAction(inviteMember);
 registerAction(listMembers);
