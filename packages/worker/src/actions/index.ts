@@ -38,6 +38,7 @@ import {
   listMetrics,
   updateMetric,
 } from "./metric";
+import { ingestEvents } from "./event";
 
 registerAction(createToken);
 registerAction(listTokens);
@@ -69,6 +70,8 @@ registerAction(updateMetric);
 registerAction(deleteMetric);
 registerAction(attachMetric);
 registerAction(detachMetric);
+
+registerAction(ingestEvents);
 
 registerAction(inviteMember);
 registerAction(listMembers);

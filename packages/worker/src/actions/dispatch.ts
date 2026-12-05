@@ -33,7 +33,7 @@ function redact(value: unknown): unknown {
  * never lost to the Workers runtime terminating an un-awaited promise.
  */
 export async function dispatchAction(
-  base: { db: DrizzleDb; kv: KVNamespace },
+  base: { db: DrizzleDb; kv: KVNamespace; eventsQueue: Queue },
   actor: Actor,
   name: string,
   rawInput: unknown,
@@ -60,7 +60,12 @@ export async function dispatchAction(
     }
   }
 
-  const ctx: ActionContext = { db: base.db, kv: base.kv, actor };
+  const ctx: ActionContext = {
+    db: base.db,
+    kv: base.kv,
+    eventsQueue: base.eventsQueue,
+    actor,
+  };
   const output = await def.handler(ctx, parsed.data);
 
   const mode = def.audit.mode ?? "detail";

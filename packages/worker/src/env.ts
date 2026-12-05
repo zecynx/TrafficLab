@@ -8,6 +8,8 @@ declare global {
       DB: D1Database;
       SESSIONS: KVNamespace;
       ASSETS: Fetcher;
+      /** Producer for the `event-ingest` queue. */
+      EVENTS_QUEUE: Queue;
       /**
        * Test-only binding: drizzle migrations injected by vitest.config.ts via
        * `readD1Migrations`, then applied by each test file's `beforeAll`.

@@ -22,6 +22,8 @@ export type Permission =
 export interface ActionContext {
   db: DrizzleDb;
   kv: KVNamespace;
+  /** Producer for the `event-ingest` queue (event.ingest only, for now). */
+  eventsQueue: Queue;
   actor: Actor;
 }
 

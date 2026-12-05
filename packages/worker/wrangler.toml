@@ -14,6 +14,15 @@ migrations_dir = "drizzle"
 binding = "SESSIONS"
 id = "00000000000000000000000000000000"
 
+[[queues.producers]]
+binding = "EVENTS_QUEUE"
+queue = "event-ingest"
+
+[[queues.consumers]]
+queue = "event-ingest"
+max_batch_size = 10
+max_retries = 3
+
 [assets]
 binding = "ASSETS"
 directory = "../web/dist"

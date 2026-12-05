@@ -29,7 +29,11 @@ actionRoutes.post("/:name", requireAuth, tenantScope, async (c) => {
 
   try {
     const out = await dispatchAction(
-      { db: createDb(c.env), kv: c.env.SESSIONS },
+      {
+        db: createDb(c.env),
+        kv: c.env.SESSIONS,
+        eventsQueue: c.env.EVENTS_QUEUE,
+      },
       actor,
       c.req.param("name"),
       rawInput,

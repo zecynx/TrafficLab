@@ -6,6 +6,7 @@ import { authRoutes, setupRoutes } from "./routes/auth";
 import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
+import { eventRoutes } from "./routes/events";
 
 const app = new Hono<AppEnv>();
 
@@ -52,6 +53,7 @@ app.route("/api/auth", authRoutes);
 app.route("/api/actions", actionRoutes);
 app.route("/api/actions-catalog", catalogRoutes);
 app.route("/api/audit-logs", auditRoutes);
+app.route("/api/events", eventRoutes);
 
 export { app };
 export default { fetch: app.fetch } satisfies ExportedHandler<Env>;
