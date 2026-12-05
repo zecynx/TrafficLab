@@ -1,5 +1,5 @@
 import type { Actor } from "../actions/types";
-import { auditLog } from "../audit/log";
+import { writeAuditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import type { Env } from "../env";
 
@@ -53,8 +53,10 @@ async function deleteExpiredChunk(env: Env): Promise<number> {
  * then record a system audit entry with the number of rows deleted.
  *
  * Deletion is chunked to avoid D1 statement timeouts. The audit write is
- * best-effort (`auditLog` never throws), so an audit outage cannot fail the
- * cleanup.
+ * best-effort: failures are swallowed (and logged) so an audit outage cannot
+ * fail the cleanup. It is awaited so the row is durable before the tracked
+ * `waitUntil` promise resolves; a fire-and-forget insert could be torn down
+ * with the invocation while still in flight.
  */
 export async function handleScheduledCleanup(env: Env): Promise<void> {
   let deleted = 0;
@@ -67,11 +69,16 @@ export async function handleScheduledCleanup(env: Env): Promise<void> {
     if (chunk < DELETE_BATCH_SIZE) break;
   }
 
-  auditLog(createDb(env), {
-    tenantId: SYSTEM_ACTOR.tenantId,
-    userId: SYSTEM_ACTOR.userId,
-    action: CLEANUP_ACTION,
-    entity: CLEANUP_ENTITY,
-    detail: { deleted },
-  });
+  try {
+    await writeAuditLog(createDb(env), {
+      tenantId: SYSTEM_ACTOR.tenantId,
+      userId: SYSTEM_ACTOR.userId,
+      action: CLEANUP_ACTION,
+      entity: CLEANUP_ENTITY,
+      detail: { deleted },
+    });
+  } catch (error) {
+    // Best-effort: an audit outage must never fail the cleanup.
+    console.error("Failed to write dedup cleanup audit log", error);
+  }
 }

@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handleScheduledCleanup } from "../src/cron/cleanup";
 import { createDb } from "../src/db/client";
 import { auditLogs, eventDedup } from "../src/db/schema";
@@ -44,18 +44,16 @@ async function insertExpiredRows(count: number): Promise<void> {
 }
 
 /**
- * The audit write is fire-and-forget, so poll until the row lands instead of
- * assuming it is visible the instant cleanup resolves.
+ * The audit write is awaited inside cleanup, so the row is already committed
+ * when `handleScheduledCleanup` resolves; no polling needed.
  */
-async function waitForCleanupAudit() {
-  return vi.waitFor(async () => {
-    const rows = await db
-      .select()
-      .from(auditLogs)
-      .where(eq(auditLogs.action, CLEANUP_ACTION));
-    expect(rows).toHaveLength(1);
-    return rows[0]!;
-  });
+async function cleanupAudit() {
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(eq(auditLogs.action, CLEANUP_ACTION));
+  expect(rows).toHaveLength(1);
+  return rows[0]!;
 }
 
 describe("scheduled dedup cleanup", () => {
@@ -71,7 +69,7 @@ describe("scheduled dedup cleanup", () => {
     const remaining = await db.select().from(eventDedup);
     expect(remaining.map((row) => row.eventId)).toEqual(["fresh"]);
 
-    const audit = await waitForCleanupAudit();
+    const audit = await cleanupAudit();
     expect(audit.userId).toBeNull();
     expect(audit.tenantId).toBe("system");
     expect(audit.entity).toBe("event_dedup");
@@ -87,7 +85,7 @@ describe("scheduled dedup cleanup", () => {
     const remaining = await db.select().from(eventDedup);
     expect(remaining.map((row) => row.eventId)).toEqual(["fresh"]);
 
-    const audit = await waitForCleanupAudit();
+    const audit = await cleanupAudit();
     expect(JSON.parse(audit.detail!)).toEqual({ deleted: 501 });
   });
 
@@ -115,5 +113,10 @@ describe("scheduled dedup cleanup", () => {
     await Promise.all(pending);
 
     expect(await db.select().from(eventDedup)).toHaveLength(0);
+
+    // The audit row is part of the tracked promise, so it is durable as soon
+    // as waitUntil's promise settles.
+    const audit = await cleanupAudit();
+    expect(JSON.parse(audit.detail!)).toEqual({ deleted: 1 });
   });
 });
