@@ -27,7 +27,7 @@ function isDrizzleQueryError(err: unknown): err is DrizzleQueryError {
  * hashes or other secrets. Rebuild the message without the `params: ...`
  * suffix and drop the `params` field entirely.
  */
-function sanitizeError(err: unknown): unknown {
+export function sanitizeError(err: unknown): unknown {
   if (isDrizzleQueryError(err)) {
     return {
       name: err.constructor?.name ?? "DrizzleQueryError",

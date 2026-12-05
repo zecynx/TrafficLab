@@ -236,6 +236,23 @@ describe("member actions via HTTP bridge", () => {
     expect(await res.json()).toEqual({ error: "not_found" });
   });
 
+  it("admin cannot disable their own account → 400 cannot_disable_self", async () => {
+    const cookie = await register();
+    const [self] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "a@example.com"));
+    expect(self).toBeDefined();
+
+    const res = await postJson(
+      "/api/actions/member.disable",
+      { id: self!.id },
+      { cookie },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "cannot_disable_self" });
+  });
+
   it("list returns tenant members with id, email, name, role, status, createdAt", async () => {
     const cookie = await register();
     await invite(cookie, { email: "m1@example.com", name: "M1", role: "experimenter" });

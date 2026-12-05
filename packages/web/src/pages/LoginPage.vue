@@ -7,6 +7,7 @@ import { useAuthStore } from "../stores/auth";
 import UiButton from "../ui/UiButton.vue";
 import UiCard from "../ui/UiCard.vue";
 import UiInput from "../ui/UiInput.vue";
+import { sanitizeRedirect } from "../utils/redirect";
 
 const { t, te } = useI18n();
 const route = useRoute();
@@ -22,10 +23,7 @@ const error = ref<string | null>(null);
 const redirect = computed(() => {
   const value = route.query.redirect;
   const raw = Array.isArray(value) ? value[0] : value;
-  if (typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//")) {
-    return raw;
-  }
-  return "/";
+  return sanitizeRedirect(raw);
 });
 
 function messageFor(cause: unknown): string {

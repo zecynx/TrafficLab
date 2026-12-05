@@ -176,7 +176,13 @@ export default {
     invalid_credentials: "邮箱或密码错误。",
     invalid_params: "提交的数据有误，请检查后重试。",
     registration_closed: "初始化已完成，无法再次注册。",
+    bootstrap_conflict: "初始化冲突，请刷新后重试。",
     email_taken: "该邮箱已被使用。",
+    token_limit: "API Token 数量已达每人上限。",
+    session_required: "该操作需要登录会话，不能使用 API Token。",
+    unknown_action: "未知的操作。",
+    internal_server_error: "服务器内部错误，请稍后重试。",
+    cannot_disable_self: "不能停用当前登录的账号。",
     unknown: "发生未知错误。",
   },
 };

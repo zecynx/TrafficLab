@@ -260,6 +260,31 @@ describe("auth", () => {
     expect(await rejected.json()).toEqual({ error: "unauthorized" });
   });
 
+  it("bearer token is rejected once the owning user is disabled", async () => {
+    const { cookie } = await register("A", "a@example.com");
+
+    const created = await postJson("/api/actions/token.create", { name: "cli" }, cookie);
+    expect(created.status).toBe(200);
+    const { token } = (await created.json()) as { token: string };
+
+    // The token authenticates while the user is active.
+    const ok = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(ok.status).toBe(200);
+
+    await db
+      .update(users)
+      .set({ status: "disabled" })
+      .where(eq(users.email, "a@example.com"));
+
+    const rejected = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(rejected.status).toBe(401);
+    expect(await rejected.json()).toEqual({ error: "unauthorized" });
+  });
+
   it("invalid register body → 400 invalid_params with issues", async () => {
     const response = await postJson("/api/auth/register", {
       name: "A",

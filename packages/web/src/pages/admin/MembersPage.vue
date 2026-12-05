@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { apiErrorMessage } from "../../api/error-message";
 import AdminModal from "../../components/AdminModal.vue";
 import SecretReveal from "../../components/SecretReveal.vue";
-import type { UserRole } from "../../stores/auth";
+import { useAuthStore, type UserRole } from "../../stores/auth";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
@@ -40,6 +40,7 @@ interface SecretState {
 type Dialog = "invite" | "reset" | "disable" | null;
 
 const { t, te } = useI18n();
+const auth = useAuthStore();
 
 const members = ref<Member[]>([]);
 const loading = ref(false);
@@ -244,7 +245,7 @@ onMounted(loadMembers);
           <UiButton
             size="sm"
             variant="danger"
-            :disabled="row.status !== 'active'"
+            :disabled="row.status !== 'active' || row.id === auth.user?.id"
             @click="openDisable(row)"
           >
             {{ t("page.members.disable") }}

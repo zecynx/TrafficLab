@@ -50,7 +50,7 @@ Web UI (Vue) ─┐
 - **Web UI 与未来的 MCP / Agent 是同一动作层的两个客户端**。MCP 工具从 action registry 生成，参数 schema 直接来自 zod，人类与 Agent 的行为天然一致。
 - **多租户行级隔离**：所有业务表带 `tenant_id`，`Actor` 携带租户与角色；跨租户访问与不存在统一返回 `404`。
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
-- **认证**：登录会话存 KV（`tl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`tl_…`，只存哈希，每个租户上限 20 个）。
+- **认证**：登录会话存 KV（`tl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`tl_…`，只存哈希，每人上限 20 个有效 token，已撤销的不计入）。
 - **M1 已注册动作**：`token.create` / `token.list` / `token.revoke`，`member.invite` / `member.list` / `member.resetPassword` / `member.disable`。
 
 仓库结构：
@@ -140,7 +140,7 @@ bash packages/worker/scripts/deploy.sh
 - `test` 与 `build-web` 两个 job 均已通过；
 - 仓库配置了 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。缺失时 job 会打印提示并跳过部署，不会让 CI 变红。
 
-部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行。发版示例：
+部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行。tag 部署直接使用 `packages/worker/wrangler.toml` 中**已提交**的配置，因此真实的（非 secrets 的）D1 `database_id` 与 KV namespace `id` 必须回填并提交到该文件（或在 CI 中注入覆盖）；secrets（如 API token）仍只走 `wrangler secret`。发版示例：
 
 ```bash
 git tag v0.1.0

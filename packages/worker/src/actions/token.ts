@@ -9,7 +9,7 @@ import {
   type Permission,
 } from "./types";
 
-/** Maximum number of active API tokens a tenant may hold. */
+/** Maximum number of active (non-revoked) API tokens a single user may hold. */
 const API_TOKEN_LIMIT = 20;
 
 /** Stored prefix is `tl_` plus the first seven hex chars (10 chars total). */
@@ -47,13 +47,16 @@ export const createToken = defineAction<
     const userId = requireUserId(ctx.actor);
     const tenantId = ctx.actor.tenantId;
 
-    // Atomic insert guarded by the tenant's active-token count, so concurrent
-    // creators cannot exceed API_TOKEN_LIMIT. `created_at` falls back to its
-    // `unixepoch()` default.
+    // Atomic insert guarded by the user's active-token count, so concurrent
+    // creators cannot exceed API_TOKEN_LIMIT and revoked tokens never consume
+    // quota. `created_at` falls back to its `unixepoch()` default.
     const result = await ctx.db.run(sql`
       INSERT INTO api_tokens (id, tenant_id, user_id, name, prefix, token_hash)
       SELECT ${id}, ${tenantId}, ${userId}, ${input.name}, ${prefix}, ${tokenHash}
-      WHERE (SELECT COUNT(*) FROM api_tokens WHERE tenant_id = ${tenantId}) < ${API_TOKEN_LIMIT}
+      WHERE (
+        SELECT COUNT(*) FROM api_tokens
+        WHERE user_id = ${userId} AND revoked_at IS NULL
+      ) < ${API_TOKEN_LIMIT}
     `);
 
     if (result.meta.changes === 0) {

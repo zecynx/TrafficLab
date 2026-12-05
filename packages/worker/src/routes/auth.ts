@@ -17,12 +17,16 @@ import {
 } from "../middleware/auth";
 import { zValidator } from "../validation";
 
-const credentialsSchema = z.object({
+// Login stays lenient (`min(1)`) so a short password cannot leak which rule
+// failed; registration enforces the real minimum.
+const loginSchema = z.object({
   email: z.email(),
   password: z.string().min(1),
 });
 
-const registerSchema = credentialsSchema.extend({
+const registerSchema = z.object({
+  email: z.email(),
+  password: z.string().min(8),
   name: z.string().trim().min(1),
 });
 
@@ -171,7 +175,7 @@ authRoutes.post("/register", zValidator("json", registerSchema), async (c) => {
   return c.json({ ok: true });
 });
 
-authRoutes.post("/login", zValidator("json", credentialsSchema), async (c) => {
+authRoutes.post("/login", zValidator("json", loginSchema), async (c) => {
   const db = createDb(c.env);
   const { email, password } = c.req.valid("json");
 

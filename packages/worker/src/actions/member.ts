@@ -188,6 +188,12 @@ export const disableMember = defineAction({
       throw new ActionError(404, "not_found");
     }
 
+    // A tenant_admin must never disable their own account: with no other admin
+    // the tenant would be locked permanently with no product-side recovery.
+    if (input.id === ctx.actor.userId) {
+      throw new ActionError(400, "cannot_disable_self");
+    }
+
     // We cannot enumerate and delete this user's KV sessions (KV has no
     // list-by-user), so disabling only flips `users.status`. The session is
     // still invalidated immediately because `requireAuth` re-checks

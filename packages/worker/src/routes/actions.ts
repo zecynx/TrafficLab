@@ -19,12 +19,20 @@ actionRoutes.post("/:name", requireAuth, tenantScope, async (c) => {
   const actor = c.get("actor");
   if (actor === undefined) return c.json({ error: "unauthorized" }, 401);
 
+  let rawInput: unknown;
+  try {
+    rawInput = await c.req.json();
+  } catch {
+    // A malformed or empty body is a client error, not a server fault.
+    return c.json({ error: "invalid_params" }, 400);
+  }
+
   try {
     const out = await dispatchAction(
       { db: createDb(c.env), kv: c.env.SESSIONS },
       actor,
       c.req.param("name"),
-      await c.req.json(),
+      rawInput,
     );
     return c.json(out);
   } catch (e) {

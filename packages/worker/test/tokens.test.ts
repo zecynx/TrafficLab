@@ -180,6 +180,68 @@ describe("token actions via HTTP bridge", () => {
     expect(await over.json()).toEqual({ error: "token_limit" });
   });
 
+  it("two users in the same tenant each get their own 20-token quota", async () => {
+    const cookie = await register();
+    const [tenant] = await db.select({ id: tenants.id }).from(tenants);
+    expect(tenant).toBeDefined();
+
+    // A second user in the same tenant (invited, not bootstrapped).
+    const secondUserId = crypto.randomUUID();
+    await db.insert(users).values({
+      id: secondUserId,
+      email: "b@example.com",
+      name: "B",
+      passwordHash: "unused",
+      status: "active",
+    });
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId: secondUserId,
+      tenantId: tenant!.id,
+      role: "experimenter",
+    });
+    const secondSession = await createSession(testEnv.SESSIONS, {
+      userId: secondUserId,
+      tenantId: tenant!.id,
+    });
+    const secondCookie = `${SESSION_COOKIE}=${secondSession}`;
+
+    // The admin reaches their own quota.
+    for (let i = 0; i < 20; i++) {
+      expect((await createToken(cookie, `admin-${i}`)).status).toBe(200);
+    }
+    expect((await createToken(cookie, "admin-overflow")).status).toBe(429);
+
+    // The second user still has their own full quota. A per-tenant limit would
+    // already be exhausted by the admin's 20 tokens, so the first create here
+    // would 429.
+    for (let i = 0; i < 20; i++) {
+      expect((await createToken(secondCookie, `second-${i}`)).status).toBe(200);
+    }
+    expect((await createToken(secondCookie, "second-overflow")).status).toBe(429);
+  });
+
+  it("revoked tokens do not consume quota; 21st create succeeds after revoke", async () => {
+    const cookie = await register();
+
+    const ids: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const res = await createToken(cookie, `tok-${i}`);
+      expect(res.status).toBe(200);
+      ids.push(((await res.json()) as { id: string }).id);
+    }
+
+    // Revoke all 20 so the quota frees up.
+    for (const id of ids) {
+      const res = await postJson("/api/actions/token.revoke", { id }, { cookie });
+      expect(res.status).toBe(200);
+    }
+
+    // The 21st create succeeds now that all prior tokens are revoked.
+    const again = await createToken(cookie, "again");
+    expect(again.status).toBe(200);
+  });
+
   it("unknown action → 404 unknown_action; bad input → 400 invalid_params", async () => {
     const cookie = await register();
 
@@ -192,5 +254,16 @@ describe("token actions via HTTP bridge", () => {
     const body = (await bad.json()) as { error?: string; issues?: unknown[] };
     expect(body).toMatchObject({ error: "invalid_params" });
     expect(body.issues).toBeInstanceOf(Array);
+  });
+
+  it("malformed (non-JSON) body → 400 invalid_params", async () => {
+    const cookie = await register();
+    const res = await SELF.fetch("https://example.com/api/actions/token.create", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: "not json",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_params" });
   });
 });

@@ -13,7 +13,8 @@ cd "$ROOT"
 D1_BINDING="${D1_BINDING:-DB}"
 
 echo "==> Applying D1 migrations (remote binding: ${D1_BINDING})"
-pnpm --filter worker exec wrangler d1 migrations apply "$D1_BINDING" --remote
+# `--yes` skips the interactive confirm so non-TTY CI runs never hang.
+pnpm --filter worker exec wrangler d1 migrations apply "$D1_BINDING" --remote --yes
 
 echo "==> Building web assets"
 pnpm --filter web build
