@@ -4,6 +4,7 @@ import {
   integer,
   sqliteTable,
   text,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
@@ -78,4 +79,94 @@ export const auditLogs = sqliteTable(
     createdAt: createdAt(),
   },
   (t) => [index("audit_logs_tenant_id_created_at_idx").on(t.tenantId, t.createdAt)],
+);
+
+const experimentStatusValues = [
+  "draft",
+  "running",
+  "paused",
+  "concluded",
+  "archived",
+] as const;
+
+export type ExperimentStatus = (typeof experimentStatusValues)[number];
+
+const unallocatedModeValues = ["control", "none"] as const;
+
+export type UnallocatedMode = (typeof unallocatedModeValues)[number];
+
+/**
+ * An experimental layer owns a `[0, 10000)` bucket space. `salt` is a 16-char
+ * lowercase hex value generated when the layer is created; every experiment in
+ * the layer hashes against the same salt.
+ */
+export const layers = sqliteTable(
+  "layers",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    salt: text("salt").notNull(), // 16 hex
+    createdAt: createdAt(),
+  },
+  (t) => [unique("layers_tenant_id_name_unique").on(t.tenantId, t.name)],
+);
+
+export const experiments = sqliteTable("experiments", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull(),
+  layerId: text("layer_id").notNull().references(() => layers.id),
+  name: text("name").notNull(),
+  status: text("status", { enum: experimentStatusValues })
+    .notNull()
+    .default("draft"),
+  rangeStart: integer("range_start").notNull(),
+  rangeEnd: integer("range_end").notNull(),
+  unallocated: text("unallocated", { enum: unallocatedModeValues })
+    .notNull()
+    .default("control"),
+  decision: text("decision", { mode: "json" }), // JSON, set on conclude
+  createdBy: text("created_by").notNull(),
+  createdAt: createdAt(),
+});
+
+export const variants = sqliteTable(
+  "variants",
+  {
+    id: text("id").primaryKey(),
+    experimentId: text("experiment_id").notNull().references(() => experiments.id),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    payload: text("payload", { mode: "json" }).notNull(),
+    subStart: integer("sub_start").notNull(),
+    subEnd: integer("sub_end").notNull(),
+    isControl: integer("is_control", { mode: "boolean" }).notNull().default(false),
+  },
+  // Exactly one control variant per experiment. SQLite partial unique index so
+  // any number of non-control variants may share an experiment.
+  (t) => [
+    uniqueIndex("variants_one_control_idx")
+      .on(t.experimentId)
+      .where(sql`${t.isControl} = true`),
+  ],
+);
+
+export const configVersions = sqliteTable(
+  "config_versions",
+  {
+    id: text("id").primaryKey(),
+    experimentId: text("experiment_id").notNull().references(() => experiments.id),
+    version: integer("version").notNull(),
+    changeSummary: text("change_summary").notNull(),
+    // Full `{ experiment, variants }` JSON snapshot at this version.
+    snapshot: text("snapshot", { mode: "json" }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("config_versions_experiment_id_version_idx").on(
+      t.experimentId,
+      t.version,
+    ),
+  ],
 );
