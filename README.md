@@ -468,7 +468,7 @@ pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/
 ## 已知限制（M3）
 
 - 事件已可上报并聚合，但数据只写进 rollup；**M3 没有报告查询端点或报告 UI**，uplift、显著性、SRM、guardrail 判定与决策流仍属 M4。
-- 事件链路在 dedup 认领之后是 **at-most-once**：认领后任何失败都会永久花掉该 `event_id`，Queue 重试看到空认领集会直接 ack，已认领的事件不会被补算；未携带 `event_id` 的事件则可能 at-least-once 重复计数。需要强对账时请用 `event_id` 在接收侧兜底。
+- 事件链路在 dedup 认领之后是 **at-most-once**：已认领的 `event_id` 在 7 天去重窗口内不会被重新聚合（即使本次投递后续失败），因此认领后任何失败都会永久花掉该事件；`event_id` 未认领到的事件（包括认领中途失败后的分片）以及未携带 `event_id` 的事件仍会在重试时处理，后者可能 at-least-once 重复计数。需要强对账时请用 `event_id` 在接收侧兜底。
 - `count` 的分母用 `exposure` 事件计数近似曝光 unit 数，同一 unit 多次曝光会重复计数；按 unit 去重的精确口径在 backlog。
 - 原始事件不落 D1；webhook 是 best-effort（10 秒超时、失败仅日志、不重试），接收方需按 `event_id` 幂等。
 - rollup 键不含 `config_version`，v1 不做逐版本切片；`config_version` 仅随事件透传。
