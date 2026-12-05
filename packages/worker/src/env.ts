@@ -7,5 +7,5 @@ export interface Env {
    * `readD1Migrations`, then applied by each test file's `beforeAll`.
    * Never set in production.
    */
-  TEST_MIGRATIONS?: string[];
+  TEST_MIGRATIONS?: { name: string; queries: string[] }[];
 }

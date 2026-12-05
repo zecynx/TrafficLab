@@ -12,5 +12,8 @@
     "dev": "pnpm --filter worker dev",
     "deploy": "pnpm --filter worker deploy",
     "build:web": "pnpm --filter web build"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "workerd"]
   }
 }

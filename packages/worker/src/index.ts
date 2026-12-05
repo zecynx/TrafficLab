@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "./env";
 
-const app = new Hono();
+const app = new Hono<{ Bindings: Env }>();
 
 /**
  * Placeholder error sanitizer. Task 5 replaces this with the full
