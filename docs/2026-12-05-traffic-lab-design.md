@@ -64,18 +64,18 @@
 ### 分桶规范（产品的心脏）
 
 - **两级分配**（builder 检查修订，我的决定）：
-  - **第一级·实验互斥**：`bucket = hash(unit_id + ":" + layer_id + ":" + salt) mod 10000`。分层（Layer）是一等实体——用户先建层（如 UI / 排序 / 召回），再在层内建实验。同一层内各实验持有互不重叠的桶区间（即实验声明占用的该层流量份额），一个 unit 的桶至多落入一个实验的区间——**同层多实验并行的互斥由区间不重叠结构性保证**，不靠调度约束；未被任何实验覆盖的桶 = 正常流量（不在任何实验中），层的区间无需占满。不同 layer 各自独立哈希空间（正交，可叠加：一个 unit 在 UI 层和排序层各有独立身份）。
+  - **第一级·实验互斥**：`bucket = hash(unit_id + ":" + layer_id + ":" + salt) mod 10000`，**salt 为 layer 级属性**（建层时随机生成；互斥要求同层实验共享同一桶空间，实验级 salt 会破坏"一个桶决定归属"的结构语义——M2 计划裁决修订）。改 layer salt 全层重洗（文档化、低频操作）。分层（Layer）是一等实体——用户先建层（如 UI / 排序 / 召回），再在层内建实验。同一层内各实验持有互不重叠的桶区间（即实验声明占用的该层流量份额），一个 unit 的桶至多落入一个实验的区间——**同层多实验并行的互斥由区间不重叠结构性保证**，不靠调度约束；未被任何实验覆盖的桶 = 正常流量（不在任何实验中），层的区间无需占满。不同 layer 各自独立哈希空间（正交，可叠加：一个 unit 在 UI 层和排序层各有独立身份）。
   - **第二级·分组分配**：分组（变体）区间是所属实验区间内部的子区间（分组份额相对实验区间归一化）。组间调比只调整实验自身区间内的子区间边界——桶迁移不波及其他实验。
 - **放量语义**：两类调整分离——实验级放量 = 调整实验在层中的区间占比（影响 unit 在实验间的归属，区间扩张从未分配的层空间或按用户确认从邻居实验划入）；组间调比 = 调整实验区间内部子区间。v1 接受区间变化导致的桶迁移并在文档明示；一致性保持分配（churn 最小化）进 backlog。
 - **未分配桶**：实验区间内部未被变体覆盖的桶按实验配置 `unallocated: control`（默认）| `none` 处置——`control` 即并入对照组，`none` 即"不在实验中"（不下发任何变体）。
 - **哈希函数**：选型留给 builder，约束不变：主流语言（TS/Java/Go/Python）均有成熟实现或可用标准库简单实现（倾向 SHA-256 截断方案，避免 murmur/xxhash 的实现差异坑）；规范发布附**跨语言测试向量**（约 100 组 unit_id + layer_id → bucket 对），SDK、assignment API、文档三方共用。
 - **无状态**：分桶是纯函数，不落库；assignment API 不产生副作用，曝光记录走事件上报、与分桶解耦。
-- **配置版本**：每次变更（变体、区间、salt、状态、layer 归属）config_version + 1；assignment 响应与 SDK 配置包均携带版本号，事件上报建议携带 config_version。版本历史记录每次变更的精确时间戳，供报告解读时对照（版本切片语义见 Report 实体）。
+- **配置版本**：每次变更（变体、区间、状态、layer salt、layer 归属）config_version + 1；assignment 响应与 SDK 配置包均携带版本号（响应含桶号，便于 Playground 调试），事件上报建议携带 config_version。版本历史记录每次变更的精确时间戳，供报告解读时对照（版本切片语义见 Report 实体）。
 
 ### 实体
 
 - **Layer（分层）**：一等实体（用户确认的领域顺序：先建层 → 层内建实验 → 实验内分组）。名称（如 UI / 排序 / 召回）、说明；持有 10000 桶空间；同层实验区间互不重叠、区间和 ≤ 10000；层删除需无 running 实验。
-- **Experiment**：id、名称、所属 layer、占用该层流量比例（决定桶区间大小）、状态机（`draft → running → paused → concluded → archived`，paused ↔ running 可往返）、分组集、salt、config_version、负责人、guardrail 配置、最终决策（`rollout <variant>` / `rollback` / `extend` + 理由，concluded 时必填）。concluded 是终态动作，默认必须人类执行（信任策略可放宽）。
+- **Experiment**：id、名称、所属 layer、占用该层流量比例（决定桶区间大小）、状态机（`draft → running → paused → concluded → archived`，paused ↔ running 可往返）、分组集、config_version、负责人、guardrail 配置、最终决策（`rollout <variant>` / `rollback` / `extend` + 理由，concluded 时必填）。concluded 是终态动作，默认必须人类执行（信任策略可放宽）。（salt 随 M2 裁决移至 Layer 实体。）
 - **Variant**：key、名称、payload（JSON，下发给调用方的配置，如搜索参数）、桶子区间、`is_control` 标志位（每实验恰好一个对照组，builder 检查修订——uplift / 显著性 / SRM 的基准由此明确，不依赖隐式约定）。payload 校验为合法 JSON，内容语义由接入方自定。
 - **MetricDefinition**：名称、事件映射、方向（higher_better / lower_better）、is_guardrail。三种聚合口径（builder 检查修订，我的决定）：
   - `rate`：分子 = 本指标 event_name 计数，分母 = `denominator_event` 计数（默认 `exposure`，可配置为任一约定事件）；
