@@ -1,0 +1,13 @@
+{
+  "name": "@trafficlab/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "typescript": "^5.9.3"
+  }
+}
