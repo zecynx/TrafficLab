@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  real,
   sqliteTable,
   text,
   unique,
@@ -170,3 +171,99 @@ export const configVersions = sqliteTable(
     ),
   ],
 );
+
+const metricAggregationValues = ["rate", "count", "mean"] as const;
+
+export type MetricAggregation = (typeof metricAggregationValues)[number];
+
+const metricDirectionValues = ["higher_better", "lower_better"] as const;
+
+export type MetricDirection = (typeof metricDirectionValues)[number];
+
+/**
+ * A metric is a named aggregation over raw product events. `rate` metrics use
+ * `denominatorEvent`; `mean` metrics read the numeric field named by
+ * `valuePath`; `count` metrics count matching events.
+ */
+export const metricDefinitions = sqliteTable(
+  "metric_definitions",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    name: text("name").notNull(),
+    eventName: text("event_name").notNull(),
+    aggregation: text("aggregation", { enum: metricAggregationValues }).notNull(),
+    denominatorEvent: text("denominator_event"),
+    valuePath: text("value_path"),
+    direction: text("direction", { enum: metricDirectionValues }).notNull(),
+    isGuardrail: integer("is_guardrail", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [unique("metric_definitions_tenant_id_name_unique").on(t.tenantId, t.name)],
+);
+
+export const experimentMetrics = sqliteTable(
+  "experiment_metrics",
+  {
+    id: text("id").primaryKey(),
+    experimentId: text("experiment_id").notNull().references(() => experiments.id),
+    metricId: text("metric_id").notNull().references(() => metricDefinitions.id),
+    isPrimary: integer("is_primary", { mode: "boolean" }).notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("experiment_metrics_experiment_id_metric_id_unique").on(
+      t.experimentId,
+      t.metricId,
+    ),
+    // Exactly one primary metric per experiment. SQLite partial unique index so
+    // any number of guardrail/secondary metrics may share an experiment.
+    uniqueIndex("exp_metrics_one_primary_idx")
+      .on(t.experimentId)
+      .where(sql`${t.isPrimary} = true`),
+  ],
+);
+
+/**
+ * Pre-aggregated metric values per experiment/variant/metric/day/source. Rows
+ * are upserted by the pipeline, so the full row key is unique and the two
+ * counters are REAL accumulators.
+ */
+export const rollups = sqliteTable(
+  "rollups",
+  {
+    id: text("id").primaryKey(),
+    experimentId: text("experiment_id").notNull().references(() => experiments.id),
+    variantKey: text("variant_key").notNull(),
+    metricId: text("metric_id").notNull().references(() => metricDefinitions.id),
+    day: text("day").notNull(),
+    source: text("source").notNull(),
+    numerator: real("numerator").notNull().default(0),
+    denominator: real("denominator").notNull().default(0),
+  },
+  (t) => [
+    unique("rollups_experiment_variant_metric_day_source_unique").on(
+      t.experimentId,
+      t.variantKey,
+      t.metricId,
+      t.day,
+      t.source,
+    ),
+  ],
+);
+
+// Event ids already ingested by the pipeline; the primary key makes duplicate
+// delivery a catchable constraint violation instead of double-counting.
+export const eventDedup = sqliteTable("event_dedup", {
+  eventId: text("event_id").primaryKey(),
+  createdAt: createdAt(),
+});
+
+// One webhook endpoint per tenant for event export.
+export const eventWebhooks = sqliteTable("event_webhooks", {
+  tenantId: text("tenant_id").primaryKey(),
+  url: text("url").notNull(),
+  createdAt: createdAt(),
+});
