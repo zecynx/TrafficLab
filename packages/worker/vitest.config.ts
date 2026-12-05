@@ -13,6 +13,9 @@ export default defineConfig(async () => {
   );
 
   return {
+    test: {
+      globalSetup: "./test/bucketing-vectors.global-setup.ts",
+    },
     plugins: [
       cloudflareTest({
         // Tests must never open a remote proxy session to Cloudflare.
