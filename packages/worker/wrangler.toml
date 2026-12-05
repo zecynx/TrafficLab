@@ -23,6 +23,10 @@ queue = "event-ingest"
 max_batch_size = 10
 max_retries = 3
 
+# Daily dedup cleanup (03:37 UTC) — see src/cron/cleanup.ts.
+[triggers]
+crons = ["37 3 * * *"]
+
 [assets]
 binding = "ASSETS"
 directory = "../web/dist"

@@ -7,6 +7,7 @@ import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
 import { eventRoutes } from "./routes/events";
+import { handleScheduledCleanup } from "./cron/cleanup";
 import { handleEventIngestBatch } from "./queues/event-ingest";
 
 const app = new Hono<AppEnv>();
@@ -62,4 +63,9 @@ export default {
   queue(batch, env) {
     return handleEventIngestBatch(batch, env);
   },
+  // Workers exposes `waitUntil` on the execution context (third argument), not
+  // on the scheduled controller. The waitUntil keeps the cleanup alive past the
+  // handler's return.
+  scheduled: (_controller, env, ctx) =>
+    ctx.waitUntil(handleScheduledCleanup(env)),
 } satisfies ExportedHandler<Env>;
