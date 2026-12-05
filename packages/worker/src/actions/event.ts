@@ -17,6 +17,33 @@ export const MAX_EVENTS_PER_REQUEST = 500;
 const MAX_INVALID_SAMPLES = 3;
 
 /**
+ * Maximum ids per `IN (...)` lookup. D1 allows at most 100 bound parameters
+ * per statement; 90 ids + the tenant id stays safely under that even if the
+ * query grows an extra predicate.
+ */
+const MAX_LOOKUP_IDS = 90;
+
+/**
+ * Resolve which candidate ids exist for this tenant, chunking the `IN (...)`
+ * list so a large batch never exceeds D1's 100-bound-parameter limit. The
+ * caller supplies the tenant-scoped query so the table/column typing stays
+ * concrete.
+ */
+async function resolveKnownIds(
+  candidateIds: readonly string[],
+  query: (ids: string[]) => Promise<Array<{ id: string }>>,
+): Promise<Set<string>> {
+  const known = new Set<string>();
+  for (let offset = 0; offset < candidateIds.length; offset += MAX_LOOKUP_IDS) {
+    const rows = await query(
+      candidateIds.slice(offset, offset + MAX_LOOKUP_IDS),
+    );
+    for (const row of rows) known.add(row.id);
+  }
+  return known;
+}
+
+/**
  * Pinned event envelope. `variant_id` carries the variant **key** (the field
  * name is kept for SDK compatibility).
  */
@@ -160,19 +187,19 @@ export const ingestEvents = defineAction<IngestInput, EventIngestResult>({
       ),
     ];
 
-    const knownExperimentIds = new Set<string>();
-    if (candidateExperimentIds.length > 0) {
-      const rows = await ctx.db
-        .select({ id: experiments.id })
-        .from(experiments)
-        .where(
-          and(
-            eq(experiments.tenantId, ctx.actor.tenantId),
-            inArray(experiments.id, candidateExperimentIds),
+    const knownExperimentIds = await resolveKnownIds(
+      candidateExperimentIds,
+      (ids) =>
+        ctx.db
+          .select({ id: experiments.id })
+          .from(experiments)
+          .where(
+            and(
+              eq(experiments.tenantId, ctx.actor.tenantId),
+              inArray(experiments.id, ids),
+            ),
           ),
-        );
-      for (const row of rows) knownExperimentIds.add(row.id);
-    }
+    );
 
     const events: EventInput[] = [];
     const invalidSamples: InvalidEventSample[] = [];
@@ -401,33 +428,33 @@ export const backfillEvents = defineAction<BackfillInput, BackfillResult>({
       ),
     ];
 
-    const knownExperimentIds = new Set<string>();
-    if (candidateExperimentIds.length > 0) {
-      const rows = await ctx.db
-        .select({ id: experiments.id })
-        .from(experiments)
-        .where(
-          and(
-            eq(experiments.tenantId, ctx.actor.tenantId),
-            inArray(experiments.id, candidateExperimentIds),
+    const knownExperimentIds = await resolveKnownIds(
+      candidateExperimentIds,
+      (ids) =>
+        ctx.db
+          .select({ id: experiments.id })
+          .from(experiments)
+          .where(
+            and(
+              eq(experiments.tenantId, ctx.actor.tenantId),
+              inArray(experiments.id, ids),
+            ),
           ),
-        );
-      for (const row of rows) knownExperimentIds.add(row.id);
-    }
+    );
 
-    const knownMetricIds = new Set<string>();
-    if (candidateMetricIds.length > 0) {
-      const rows = await ctx.db
-        .select({ id: metricDefinitions.id })
-        .from(metricDefinitions)
-        .where(
-          and(
-            eq(metricDefinitions.tenantId, ctx.actor.tenantId),
-            inArray(metricDefinitions.id, candidateMetricIds),
+    const knownMetricIds = await resolveKnownIds(
+      candidateMetricIds,
+      (ids) =>
+        ctx.db
+          .select({ id: metricDefinitions.id })
+          .from(metricDefinitions)
+          .where(
+            and(
+              eq(metricDefinitions.tenantId, ctx.actor.tenantId),
+              inArray(metricDefinitions.id, ids),
+            ),
           ),
-        );
-      for (const row of rows) knownMetricIds.add(row.id);
-    }
+    );
 
     // Coalesce identical rollup keys within the batch: the last row wins,
     // matching sequential overwrite upserts, and counts once as written.

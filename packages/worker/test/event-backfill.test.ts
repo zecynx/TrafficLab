@@ -102,6 +102,35 @@ async function seedExperiment(
   return id;
 }
 
+/**
+ * Bulk-seed experiments (existence lookups only need the rows). They share one
+ * layer; rows are inserted one at a time to stay under D1's parameter limit.
+ */
+async function seedExperiments(
+  tenantId: string,
+  ids: string[],
+): Promise<void> {
+  const layerId = crypto.randomUUID();
+  await db.insert(layers).values({
+    id: layerId,
+    tenantId,
+    name: `Layer ${layerId}`,
+    salt: "0123456789abcdef",
+  });
+  for (const id of ids) {
+    await db.insert(experiments).values({
+      id,
+      tenantId,
+      layerId,
+      name: `Experiment ${id}`,
+      status: "running",
+      rangeStart: 0,
+      rangeEnd: 10_000,
+      createdBy: crypto.randomUUID(),
+    });
+  }
+}
+
 async function seedMetric(
   tenantId: string,
   id = METRIC_ID,
@@ -221,6 +250,74 @@ describe("event.backfill", () => {
     );
   });
 
+  it("writes a 25-row batch spanning three write chunks", async () => {
+    const { tenantId, actor } = await seedActor();
+    await seedExperiment(tenantId);
+    await seedMetric(tenantId);
+
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      makeRow({
+        variant_key: `variant-${index}`,
+        numerator: index,
+        denominator: 100,
+      }),
+    );
+
+    const out = (await dispatchBackfill(actor, {
+      batch_id: BATCH_ID,
+      rows,
+    })) as BackfillBody;
+
+    expect(out).toEqual({ written: 25, invalid: 0, invalid_samples: [] });
+
+    // 25 rows at 10 rows/statement → three chunks, all committed.
+    const stored = await db.select().from(rollups);
+    expect(stored).toHaveLength(25);
+    expect(new Set(stored.map((row) => row.variantKey)).size).toBe(25);
+    expect(stored.every((row) => row.source === `backfill:${BATCH_ID}`)).toBe(
+      true,
+    );
+  });
+
+  it(
+    "writes the 1000-row maximum across more than 100 experiments (chunked lookups)",
+    async () => {
+      const { tenantId, actor } = await seedActor();
+      const experimentIds = Array.from(
+        { length: 125 },
+        (_, index) => `exp-bulk-${index}`,
+      );
+      await seedExperiments(tenantId, experimentIds);
+      await seedMetric(tenantId);
+
+      // 125 experiments × 8 variants = the 1000-row request maximum.
+      const rows = experimentIds.flatMap((experimentId, experimentIndex) =>
+        Array.from({ length: 8 }, (_, variantIndex) =>
+          makeRow({
+            experiment_id: experimentId,
+            variant_key: `variant-${variantIndex}`,
+            day: `2024-01-0${variantIndex + 1}`,
+            numerator: experimentIndex + variantIndex,
+            denominator: 100 + variantIndex,
+          }),
+        ),
+      );
+      expect(rows).toHaveLength(1000);
+
+      const out = (await dispatchBackfill(actor, {
+        batch_id: "batch-max",
+        rows,
+      })) as BackfillBody;
+
+      expect(out).toEqual({ written: 1000, invalid: 0, invalid_samples: [] });
+
+      const stored = await db.select().from(rollups);
+      expect(stored).toHaveLength(1000);
+      expect(new Set(stored.map((row) => row.experimentId)).size).toBe(125);
+    },
+    30_000,
+  );
+
   it("overwrites in place when the same batch_id is re-sent with different values", async () => {
     const { tenantId, actor } = await seedActor();
     await seedExperiment(tenantId);
@@ -320,6 +417,24 @@ describe("event.backfill", () => {
       "treatment",
     ]);
     expect(rows.every((row) => row.source === `backfill:${BATCH_ID}`)).toBe(true);
+  });
+
+  it("rejects calendar-invalid days such as 2024-02-31", async () => {
+    const { tenantId, actor } = await seedActor();
+    await seedExperiment(tenantId);
+    await seedMetric(tenantId);
+
+    const out = (await dispatchBackfill(actor, {
+      batch_id: BATCH_ID,
+      rows: [makeRow({ day: "2024-02-31" })],
+    })) as BackfillBody;
+
+    expect(out).toEqual({
+      written: 0,
+      invalid: 1,
+      invalid_samples: [{ index: 0, reason: "invalid_day" }],
+    });
+    expect(await db.select().from(rollups)).toHaveLength(0);
   });
 
   it("coexists with ingest rows on the same rollup key (different source, no clobber)", async () => {

@@ -165,6 +165,37 @@ async function seedExperiment(
   return id;
 }
 
+/**
+ * Bulk-seed experiments for a tenant (existence lookups only need the rows).
+ * They share one layer; rows are inserted one at a time to stay under D1's
+ * parameter limit.
+ */
+async function seedExperiments(
+  tenantId: string,
+  userId: string,
+  ids: string[],
+): Promise<void> {
+  const layerId = crypto.randomUUID();
+  await db.insert(layers).values({
+    id: layerId,
+    tenantId,
+    name: `bulk-layer-${layerId}`,
+    salt: "0123456789abcdef",
+  });
+  for (const id of ids) {
+    await db.insert(experiments).values({
+      id,
+      tenantId,
+      layerId,
+      name: `Bulk ${id}`,
+      status: "running",
+      rangeStart: 0,
+      rangeEnd: 1000,
+      createdBy: userId,
+    });
+  }
+}
+
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS!);
 });
@@ -208,6 +239,39 @@ describe("event.ingest", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith({ events });
   });
+
+  it(
+    "accepts more than 100 distinct experiment ids in one batch (chunked lookups)",
+    async () => {
+      const { tenantId, actor } = await seedActor();
+      const experimentIds = Array.from(
+        { length: 101 },
+        (_, index) => `exp-bulk-${index}`,
+      );
+      await seedExperiments(tenantId, actor.userId!, experimentIds);
+
+      const { queue, send } = mockQueue();
+      const events = experimentIds.map((experiment_id, index) =>
+        makeEvent({
+          unit_id: `unit-${index}`,
+          experiment_id,
+          event_name: "purchase",
+        }),
+      );
+
+      const out = (await dispatchAction(
+        { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+        actor,
+        "event.ingest",
+        { events },
+      )) as IngestBody;
+
+      expect(out).toEqual({ accepted: 101, invalid: 0, invalid_samples: [] });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]![0]).toEqual({ events });
+    },
+    30_000,
+  );
 
   it("counts invalid rows, reports the first three samples, and still enqueues valid rows", async () => {
     const { tenantId, actor } = await seedActor();
