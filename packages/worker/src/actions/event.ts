@@ -1,6 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { experiments } from "../db/schema";
+import type { DrizzleDb } from "../db/client";
+import { experiments, metricDefinitions, rollups } from "../db/schema";
 import { defineAction, type Permission } from "./types";
 
 /** Any authenticated tenant member (viewer included) may report events. */
@@ -203,5 +204,272 @@ export const ingestEvents = defineAction<IngestInput, EventIngestResult>({
     }
 
     return { accepted: events.length, invalid, invalid_samples: invalidSamples };
+  },
+});
+
+/** Maximum rows accepted in one aggregate backfill request. */
+export const MAX_BACKFILL_ROWS = 1000;
+
+/** Maximum `batch_id` length (pinned). */
+export const MAX_BATCH_ID_LENGTH = 64;
+
+/** `variant_key` is a free string so historical variants can be backfilled. */
+const MAX_VARIANT_KEY_LENGTH = 32;
+
+/** Only the first few invalid rows are echoed back to keep responses small. */
+const MAX_BACKFILL_INVALID_SAMPLES = 3;
+
+/** D1 permits at most 100 bound parameters per statement. */
+const BACKFILL_ROLLUPS_PER_STATEMENT = 10;
+
+/** Backfill is a write path: admins and experimenters only. */
+const eventBackfillPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin", "experimenter"],
+};
+
+/** One pre-aggregated row from an integrator's own event logs. */
+export interface BackfillRow {
+  experiment_id: string;
+  variant_key: string;
+  metric_id: string;
+  /** UTC day in `YYYY-MM-DD`. */
+  day: string;
+  numerator: number;
+  denominator: number;
+}
+
+export interface BackfillResult {
+  written: number;
+  invalid: number;
+  invalid_samples: InvalidEventSample[];
+}
+
+/**
+ * Envelope only: `rows` stays `unknown[]` so one malformed row cannot reject
+ * the whole batch. Structural validation happens per row below, matching the
+ * `event.ingest` tolerance ruling.
+ */
+const backfillInputSchema = z.object({
+  batch_id: z.string().min(1).max(MAX_BATCH_ID_LENGTH),
+  rows: z.array(z.unknown()).min(1).max(MAX_BACKFILL_ROWS),
+});
+
+type BackfillInput = z.infer<typeof backfillInputSchema>;
+
+type BackfillRowValidation =
+  | { ok: true; row: BackfillRow }
+  | { ok: false; reason: string };
+
+function isYyyyMmDd(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  // Rejects calendar-invalid days such as 2024-02-31.
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+  );
+}
+
+/** Validate one raw backfill row; reasons are stable snake_case codes. */
+function validateBackfillRow(value: unknown): BackfillRowValidation {
+  if (!isPlainObject(value)) {
+    return { ok: false, reason: "invalid_row" };
+  }
+
+  const {
+    experiment_id,
+    variant_key,
+    metric_id,
+    day,
+    numerator,
+    denominator,
+  } = value;
+
+  if (!isNonEmptyString(experiment_id)) {
+    return { ok: false, reason: "missing_experiment_id" };
+  }
+  if (
+    typeof variant_key !== "string" ||
+    variant_key.length < 1 ||
+    variant_key.length > MAX_VARIANT_KEY_LENGTH
+  ) {
+    return { ok: false, reason: "invalid_variant_key" };
+  }
+  if (!isNonEmptyString(metric_id)) {
+    return { ok: false, reason: "missing_metric_id" };
+  }
+  if (typeof day !== "string" || !isYyyyMmDd(day)) {
+    return { ok: false, reason: "invalid_day" };
+  }
+  if (typeof numerator !== "number" || !Number.isFinite(numerator)) {
+    return { ok: false, reason: "invalid_numerator" };
+  }
+  if (typeof denominator !== "number" || !Number.isFinite(denominator)) {
+    return { ok: false, reason: "invalid_denominator" };
+  }
+
+  return {
+    ok: true,
+    row: {
+      experiment_id,
+      variant_key,
+      metric_id,
+      day,
+      numerator,
+      denominator,
+    },
+  };
+}
+
+/**
+ * Upsert backfill rows with **overwrite** semantics: re-sending the same
+ * `batch_id` replaces the counters instead of accumulating. Ingest rows live
+ * under `source = "ingest"`, so the two never collide; the report layer (M4)
+ * sums across sources.
+ */
+async function writeBackfillRollups(
+  db: DrizzleDb,
+  source: string,
+  rows: BackfillRow[],
+): Promise<void> {
+  for (
+    let offset = 0;
+    offset < rows.length;
+    offset += BACKFILL_ROLLUPS_PER_STATEMENT
+  ) {
+    const chunk = rows.slice(offset, offset + BACKFILL_ROLLUPS_PER_STATEMENT);
+    await db
+      .insert(rollups)
+      .values(
+        chunk.map((row) => ({
+          id: crypto.randomUUID(),
+          experimentId: row.experiment_id,
+          variantKey: row.variant_key,
+          metricId: row.metric_id,
+          day: row.day,
+          source,
+          numerator: row.numerator,
+          denominator: row.denominator,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [
+          rollups.experimentId,
+          rollups.variantKey,
+          rollups.metricId,
+          rollups.day,
+          rollups.source,
+        ],
+        // Pinned backfill semantics: DO UPDATE SET numerator =
+        // excluded.numerator, denominator = excluded.denominator.
+        set: {
+          numerator: sql`excluded.numerator`,
+          denominator: sql`excluded.denominator`,
+        },
+      });
+  }
+}
+
+export const backfillEvents = defineAction<BackfillInput, BackfillResult>({
+  name: "event.backfill",
+  description:
+    "Re-upload pre-aggregated metric counts for up to 1000 rows under a batch_id. Rows overwrite the same (experiment, variant, metric, day) key for that batch, so recomputing and resending is idempotent. variant_key is a free string (historical variants allowed); unknown or cross-tenant experiments/metrics are counted and sampled without failing the batch.",
+  input: backfillInputSchema,
+  permission: eventBackfillPermission,
+  trustDefault: "auto",
+  // High-volume write path: never record the submitted rows in the audit log.
+  audit: { entity: "event", mode: "summary" },
+  handler: async (ctx, input) => {
+    const validated = input.rows.map((raw, index) => ({
+      index,
+      result: validateBackfillRow(raw),
+    }));
+
+    const candidateExperimentIds = [
+      ...new Set(
+        validated.flatMap((entry) =>
+          entry.result.ok ? [entry.result.row.experiment_id] : [],
+        ),
+      ),
+    ];
+    const candidateMetricIds = [
+      ...new Set(
+        validated.flatMap((entry) =>
+          entry.result.ok ? [entry.result.row.metric_id] : [],
+        ),
+      ),
+    ];
+
+    const knownExperimentIds = new Set<string>();
+    if (candidateExperimentIds.length > 0) {
+      const rows = await ctx.db
+        .select({ id: experiments.id })
+        .from(experiments)
+        .where(
+          and(
+            eq(experiments.tenantId, ctx.actor.tenantId),
+            inArray(experiments.id, candidateExperimentIds),
+          ),
+        );
+      for (const row of rows) knownExperimentIds.add(row.id);
+    }
+
+    const knownMetricIds = new Set<string>();
+    if (candidateMetricIds.length > 0) {
+      const rows = await ctx.db
+        .select({ id: metricDefinitions.id })
+        .from(metricDefinitions)
+        .where(
+          and(
+            eq(metricDefinitions.tenantId, ctx.actor.tenantId),
+            inArray(metricDefinitions.id, candidateMetricIds),
+          ),
+        );
+      for (const row of rows) knownMetricIds.add(row.id);
+    }
+
+    // Coalesce identical rollup keys within the batch: the last row wins,
+    // matching sequential overwrite upserts, and counts once as written.
+    const contributions = new Map<string, BackfillRow>();
+    const invalidSamples: InvalidEventSample[] = [];
+    let invalid = 0;
+
+    const reject = (index: number, reason: string): void => {
+      invalid += 1;
+      if (invalidSamples.length < MAX_BACKFILL_INVALID_SAMPLES) {
+        invalidSamples.push({ index, reason });
+      }
+    };
+
+    for (const { index, result } of validated) {
+      if (!result.ok) {
+        reject(index, result.reason);
+        continue;
+      }
+      const { row } = result;
+      if (!knownExperimentIds.has(row.experiment_id)) {
+        reject(index, "unknown_experiment");
+        continue;
+      }
+      if (!knownMetricIds.has(row.metric_id)) {
+        reject(index, "unknown_metric");
+        continue;
+      }
+      const key = `${row.experiment_id}\u0000${row.variant_key}\u0000${row.metric_id}\u0000${row.day}`;
+      contributions.set(key, row);
+    }
+
+    await writeBackfillRollups(
+      ctx.db,
+      `backfill:${input.batch_id}`,
+      [...contributions.values()],
+    );
+
+    return {
+      written: contributions.size,
+      invalid,
+      invalid_samples: invalidSamples,
+    };
   },
 });
