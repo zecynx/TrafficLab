@@ -167,10 +167,13 @@ function utcDay(ts: number): string | null {
  * that may be aggregated. Rows already claimed by an earlier delivery never
  * come back, which is the dedup guarantee.
  *
- * Consequence: once an id is claimed, any later failure in this delivery (D1
- * error, timeout, dropped invocation) permanently burns that `event_id`. A
- * queue retry sees an empty claim set and acks without re-aggregating, so the
- * pipeline is **at-most-once after claim**, not at-least-once.
+ * Consequence: a claimed id is not aggregated again within the 7-day dedup
+ * window, even if this delivery later fails (D1 error, timeout, dropped
+ * invocation). Ids that were not claimed — including ids in chunks after a
+ * mid-claim failure — and events without an `event_id` are still processed on
+ * retry. Once every id in a message is claimed, a retry cannot re-aggregate
+ * those rows, so the pipeline is **at-most-once after claim**, not
+ * at-least-once.
  */
 async function claimEventIds(
   env: Env,

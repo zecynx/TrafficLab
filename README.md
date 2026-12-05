@@ -263,16 +263,16 @@ const batch = await trafficlab.getAssignments(["user-1", "user-2", "user-3"]);
 | --- | --- | --- | --- |
 | `unit_id` | string | 是 | 分桶单元 id，例如 `user-42` |
 | `experiment_id` | string | 是 | 实验 id；必须属于当前租户，否则该行记为 `unknown_experiment` |
-| `variant_id` | string | 否 | **变体 key**（不是变体名称或数据库 id），即 assignment API / SDK 返回的 `variant_key`；缺省或与本实验变体不匹配时，消费端按分桶规范现算归属 |
+| `variant_id` | string | 否 | **变体 key**（不是变体名称或数据库 id），即 assignment API 返回的 `variant_key` / SDK 返回的 `variantKey`；SDK 调用方需把 camelCase 的 `variantKey` / `configVersion` 映射到事件负载的 snake_case 字段。缺省或与本实验变体不匹配时，消费端按分桶规范现算归属 |
 | `config_version` | integer ≥ 0 | 否 | 上报时使用的配置版本；随事件透传，v1 的 rollup 不按版本切片 |
 | `event_id` | string | 否 | 幂等键；携带时在 7 天去重窗口内同一 id 只计一次 |
 | `event_name` | string | 是 | 事件名，例如 `exposure`、`click`、`purchase` |
 | `ts` | integer > 0 | 是 | Unix **毫秒**时间戳；聚合日按 UTC 切分 |
 | `props` | object | 否 | 自定义负载；`mean` 指标从中读取数值（默认 `props.value`） |
 
-**`variant_id` / 归属语义**：显式 `variant_id` 命中本实验的变体 key 时直接采信（即使实验不是 `running`，例如已 `paused`，只要该 key 仍存在）；缺省或不匹配时，consumer 用 `hash(unit_id + ":" + layer_id + ":" + salt)` 对**当前 live 配置**现算归属，且只有 `status = "running"` 的实验参与现算。现算基于当前配置而非上报时的 `config_version`，配置漂移会造成归属偏差，因此建议上报方始终携带 assignment 返回的 `variant_key` 与 `config_version`。
+**`variant_id` / 归属语义**：显式 `variant_id` 命中本实验的变体 key 时直接采信（即使实验不是 `running`，例如已 `paused`，只要该 key 仍存在）；缺省或不匹配时，consumer 用 `hash(unit_id + ":" + layer_id + ":" + salt)` 对**当前 live 配置**现算归属，且只有 `status = "running"` 的实验参与现算。现算基于当前配置而非上报时的 `config_version`，配置漂移会造成归属偏差，因此建议上报方始终携带 assignment 返回的归属信息：assignment API 的 `variant_key` / SDK 的 `variantKey`（配置版本 `config_version` / `configVersion`），SDK 调用方需将其映射到事件负载的 snake_case 字段。
 
-**`event_id` 去重与 at-most-once after claim**：携带 `event_id` 时，consumer 先用 `INSERT OR IGNORE ... RETURNING` 在 `event_dedup` 中「先到先得」地认领 id，重复投递的同 id 事件会被跳过而不重复计数。**认领是消费前不可回滚的一步：一旦某个 `event_id` 被认领，本次消费后续发生任何失败（D1 错误、超时、实例被回收等），该 id 已被永久花掉；Queue 重试重新投递消息时看不到任何可认领的 id，会直接 ack，这些已认领的事件不会被补算（同批未携带 `event_id` 的事件仍会重算）。** 也就是说，链路在「认领之后」是 at-most-once，而不是 at-least-once。需要更强投递保证时，请在业务侧以 `event_id` 做端到端对账，并对确认缺失的聚合用 `event.backfill` 补齐。未携带 `event_id` 的事件在极端重试场景下可能被重复计数（at-least-once）；去重窗口为 7 天，由 Cron 清理。
+**`event_id` 去重与 at-most-once after claim**：携带 `event_id` 时，consumer 先用 `INSERT OR IGNORE ... RETURNING` 在 `event_dedup` 中「先到先得」地认领 id（按 chunk 分批执行），重复投递的同 id 事件会被跳过而不重复计数。认领发生在聚合之前且不随失败回滚：**已 claim 的 id 在 7 天去重窗口内不再聚合；未 claim 的 id 与无 `event_id` 的事件在 retry 时仍会被处理。** 若失败发生在分批认领中途，尚未 claim 的 chunk 在 retry 时仍可认领；若某条消息的 id 已全部 claim 后聚合写入失败，这些 id 在去重窗口内不会被补算，retry 也不会重新聚合它们（同一消息中未带 `event_id` 的事件仍会重算）。因此链路在「认领之后」是 at-most-once，而不是 at-least-once。需要更强投递保证时，请在业务侧以 `event_id` 做端到端对账，并对确认缺失的聚合用 `event.backfill` 补齐。未携带 `event_id` 的事件在极端重试场景下可能被重复计数（at-least-once）；去重窗口为 7 天，由 Cron 清理。
 
 **行级容错**：单行校验失败不会让整个请求失败，只会计入 `invalid` 并最多回显 3 条 `invalid_samples`（`index` 为提交数组中的零基下标）。有效行照常入队。
 
@@ -289,16 +289,16 @@ curl -sS https://trafficlab.example.com/api/events \
         "config_version": 3,
         "event_id": "exposure-user-42-2026-12-05",
         "event_name": "exposure",
-        "ts": 1764973200000,
+        "ts": 1796428800000,
         "props": { "page": "search" }
       },
       {
         "unit_id": "user-43",
         "experiment_id": "<experiment-id>",
         "event_name": "click",
-        "ts": 1764973201000
+        "ts": 1796428801000
       },
-      { "event_name": "click", "ts": 1764973202000 }
+      { "event_name": "click", "ts": 1796428802000 }
     ]
   }'
 ```
@@ -319,9 +319,17 @@ curl -sS https://trafficlab.example.com/api/events \
 
 接入方若已在自己的日志里算好聚合值，可用 `event.backfill` 回传，而不必重放原始事件。仅 `tenant_admin` / `experimenter` 可调用。单批 1–1000 行，`batch_id` 长度 1–64。
 
+**请求信封**
+
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `batch_id` | string | 是 | 本批次的幂等标识；相同 `batch_id` 落在同一个 `source = "backfill:<batch_id>"` |
+| `batch_id` | string（1–64） | 是 | 本批次的幂等标识；相同 `batch_id` 落在同一个 `source = "backfill:<batch_id>"` |
+| `rows` | array（1–1000） | 是 | 行数组；逐行校验，单行失败不会拒绝整批 |
+
+**行字段**
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
 | `experiment_id` | string | 是 | 当前租户下的实验 id，否则 `unknown_experiment` |
 | `variant_key` | string（1–32） | 是 | 变体 key；自由字符串，允许回传已删除的历史变体，但需与报告中使用的 key 一致 |
 | `metric_id` | string | 是 | 当前租户下的指标 id，否则 `unknown_metric` |
@@ -334,7 +342,7 @@ curl -sS https://trafficlab.example.com/api/events \
 - 同一 `batch_id` 重发是**覆盖写**（`ON CONFLICT DO UPDATE`，用新值替换旧值），因此「重算 → 用同一 `batch_id` 重发」是幂等的，不会双计。**覆盖只作用于本批实际提交的键**：若重算后某些 `(experiment, variant, metric, day)` 键消失，旧批次遗留的对应行不会被自动删除。
 - 不同 `batch_id` 是不同的 `source`，报告层（M4）会**跨 source 求和**；对同一份数据换一个 `batch_id` 重发会重复计数。`event.ingest` 的实时聚合单独存于 `source = "ingest"`，与回传数据相加。
 - 响应中的 `written` 是**去重后的 rollup 键数**，不是提交行数：同一批次内 `(experiment_id, variant_key, metric_id, day)` 完全相同的多行会合并，最后一行生效（末值覆盖），只计一次。
-- `invalid` / `invalid_samples` 与事件上报同构（最多回显 3 条）。回传错误码另有：`invalid_row`、`invalid_variant_key`、`missing_metric_id`、`invalid_day`、`invalid_numerator`、`invalid_denominator`、`unknown_metric`。
+- `invalid` / `invalid_samples` 与事件上报同构（最多回显 3 条）。回传错误码：`invalid_row`、`missing_experiment_id`、`invalid_variant_key`、`missing_metric_id`、`invalid_day`、`invalid_numerator`、`invalid_denominator`、`unknown_experiment`、`unknown_metric`。
 
 ```bash
 curl -sS https://trafficlab.example.com/api/actions/event.backfill \
