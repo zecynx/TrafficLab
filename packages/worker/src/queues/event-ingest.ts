@@ -47,6 +47,13 @@ export const INGEST_SOURCE = "ingest";
 const DEDUP_ROWS_PER_STATEMENT = 50;
 const ROLLUPS_PER_STATEMENT = 10;
 
+/**
+ * Maximum ids per `IN (...)` lookup. 90 ids keeps the query safely under the
+ * 100-bound-parameter limit, mirroring `resolveKnownIds` in
+ * `actions/event.ts`.
+ */
+const MAX_LOOKUP_IDS = 90;
+
 const DEFAULT_DENOMINATOR_EVENT = "exposure";
 const DEFAULT_VALUE_PATH = "value";
 
@@ -187,9 +194,11 @@ async function claimEventIds(
     offset += DEDUP_ROWS_PER_STATEMENT
   ) {
     const chunk = eventIds.slice(offset, offset + DEDUP_ROWS_PER_STATEMENT);
-    const placeholders = chunk.map(() => "?").join(", ");
+    // One `(?)` per row: a bare `(?, ?, ...)` would be a single row with many
+    // columns instead of many rows with one column.
+    const placeholders = chunk.map(() => "(?)").join(", ");
     const result = await env.DB.prepare(
-      `INSERT OR IGNORE INTO event_dedup (event_id) VALUES (${placeholders}) RETURNING event_id`,
+      `INSERT OR IGNORE INTO event_dedup (event_id) VALUES ${placeholders} RETURNING event_id`,
     )
       .bind(...chunk)
       .all<{ event_id: string }>();
@@ -200,6 +209,22 @@ async function claimEventIds(
   return claimed;
 }
 
+/**
+ * Run an `IN (...)` lookup in chunks of at most `MAX_LOOKUP_IDS` so a batch
+ * with hundreds of distinct ids never exceeds D1's bound-parameter limit.
+ * The caller supplies the query so table/column typing stays concrete.
+ */
+async function loadInChunks<T>(
+  ids: readonly string[],
+  query: (chunk: string[]) => Promise<T[]>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; offset < ids.length; offset += MAX_LOOKUP_IDS) {
+    rows.push(...(await query(ids.slice(offset, offset + MAX_LOOKUP_IDS))));
+  }
+  return rows;
+}
+
 /** Load experiment, layer, variant, and attached-metric config in three reads. */
 async function loadExperiments(
   db: DrizzleDb,
@@ -208,56 +233,62 @@ async function loadExperiments(
   const loaded = new Map<string, LoadedExperiment>();
   if (experimentIds.length === 0) return loaded;
 
-  const experimentRows = await db
-    .select({
-      id: experiments.id,
-      tenantId: experiments.tenantId,
-      name: experiments.name,
-      layerId: experiments.layerId,
-      salt: layers.salt,
-      status: experiments.status,
-      rangeStart: experiments.rangeStart,
-      rangeEnd: experiments.rangeEnd,
-      unallocated: experiments.unallocated,
-    })
-    .from(experiments)
-    .innerJoin(layers, eq(layers.id, experiments.layerId))
-    .where(inArray(experiments.id, experimentIds))
-    .orderBy(experiments.id);
+  const experimentRows = await loadInChunks(experimentIds, (ids) =>
+    db
+      .select({
+        id: experiments.id,
+        tenantId: experiments.tenantId,
+        name: experiments.name,
+        layerId: experiments.layerId,
+        salt: layers.salt,
+        status: experiments.status,
+        rangeStart: experiments.rangeStart,
+        rangeEnd: experiments.rangeEnd,
+        unallocated: experiments.unallocated,
+      })
+      .from(experiments)
+      .innerJoin(layers, eq(layers.id, experiments.layerId))
+      .where(inArray(experiments.id, ids))
+      .orderBy(experiments.id),
+  );
 
   if (experimentRows.length === 0) return loaded;
 
   const foundIds = experimentRows.map((row) => row.id);
 
-  const variantRows = await db
-    .select({
-      experimentId: variants.experimentId,
-      key: variants.key,
-      subStart: variants.subStart,
-      subEnd: variants.subEnd,
-      payload: variants.payload,
-      isControl: variants.isControl,
-    })
-    .from(variants)
-    .where(inArray(variants.experimentId, foundIds))
-    .orderBy(variants.subStart, variants.id);
+  const variantRows = await loadInChunks(foundIds, (ids) =>
+    db
+      .select({
+        experimentId: variants.experimentId,
+        key: variants.key,
+        subStart: variants.subStart,
+        subEnd: variants.subEnd,
+        payload: variants.payload,
+        isControl: variants.isControl,
+      })
+      .from(variants)
+      .where(inArray(variants.experimentId, ids))
+      .orderBy(variants.subStart, variants.id),
+  );
 
-  const metricRows = await db
-    .select({
-      experimentId: experimentMetrics.experimentId,
-      id: metricDefinitions.id,
-      eventName: metricDefinitions.eventName,
-      aggregation: metricDefinitions.aggregation,
-      denominatorEvent: metricDefinitions.denominatorEvent,
-      valuePath: metricDefinitions.valuePath,
-    })
-    .from(experimentMetrics)
-    .innerJoin(
-      metricDefinitions,
-      eq(metricDefinitions.id, experimentMetrics.metricId),
-    )
-    .where(inArray(experimentMetrics.experimentId, foundIds))
-    .orderBy(experimentMetrics.experimentId, metricDefinitions.id);
+  const metricRows = await loadInChunks(foundIds, (ids) =>
+    db
+      .select({
+        experimentId: experimentMetrics.experimentId,
+        id: metricDefinitions.id,
+        eventName: metricDefinitions.eventName,
+        aggregation: metricDefinitions.aggregation,
+        denominatorEvent: metricDefinitions.denominatorEvent,
+        valuePath: metricDefinitions.valuePath,
+      })
+      .from(experimentMetrics)
+      .innerJoin(
+        metricDefinitions,
+        eq(metricDefinitions.id, experimentMetrics.metricId),
+      )
+      .where(inArray(experimentMetrics.experimentId, ids))
+      .orderBy(experimentMetrics.experimentId, metricDefinitions.id),
+  );
 
   for (const row of experimentRows) {
     loaded.set(row.id, { ...row, variants: [], metrics: [] });

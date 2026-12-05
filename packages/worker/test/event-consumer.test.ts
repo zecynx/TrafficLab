@@ -126,6 +126,69 @@ async function attachMetric(
   return metricId;
 }
 
+/**
+ * Bulk-seed `count` running experiments under one tenant, each with one
+ * control variant and one attached rate metric. Used to exercise a consumer
+ * message with more distinct experiment ids than D1's bound-parameter limit.
+ */
+async function seedBulkExperiments(count: number): Promise<{
+  experimentIds: string[];
+}> {
+  const tenantId = crypto.randomUUID();
+  const layerId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: tenantId, name: "Bulk tenant" });
+  await db.insert(layers).values({
+    id: layerId,
+    tenantId,
+    name: "Bulk layer",
+    salt: SALT,
+  });
+
+  const experimentIds: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const experimentId = `bulk-exp-${index}`;
+    const metricId = `bulk-metric-${index}`;
+    experimentIds.push(experimentId);
+
+    await db.insert(experiments).values({
+      id: experimentId,
+      tenantId,
+      layerId,
+      name: `Bulk ${index}`,
+      status: "running",
+      rangeStart: 0,
+      rangeEnd: 10_000,
+      createdBy: crypto.randomUUID(),
+    });
+    await db.insert(variants).values({
+      id: `bulk-variant-${index}`,
+      experimentId,
+      key: "control",
+      name: "Control",
+      payload: {},
+      subStart: 0,
+      subEnd: 10_000,
+      isControl: true,
+    });
+    await db.insert(metricDefinitions).values({
+      id: metricId,
+      tenantId,
+      name: `Bulk metric ${index}`,
+      eventName: "purchase",
+      aggregation: "rate",
+      direction: "higher_better",
+    });
+    await db.insert(experimentMetrics).values({
+      id: `bulk-link-${index}`,
+      experimentId,
+      metricId,
+      isPrimary: true,
+    });
+  }
+
+  return { experimentIds };
+}
+
 function makeEvent(
   experimentId: string,
   overrides: Partial<EventInput> = {},
@@ -451,4 +514,31 @@ describe("event-ingest queue consumer", () => {
     expect(message!.retry).not.toHaveBeenCalled();
     expect(await db.select().from(rollups)).toHaveLength(0);
   });
+
+  it(
+    "aggregates a message with more than 100 distinct experiment ids (chunked lookups)",
+    async () => {
+      const { experimentIds } = await seedBulkExperiments(120);
+
+      const events = experimentIds.map((experimentId, index) =>
+        makeEvent(experimentId, {
+          unit_id: `bulk-unit-${index}`,
+          event_id: `bulk-evt-${index}`,
+        }),
+      );
+      // A repeated id must still be claimed once and skipped on the second row.
+      events.push(events[0]!);
+
+      const [message] = await runConsumer([{ events }]);
+
+      expect(message!.retry).not.toHaveBeenCalled();
+      expect(await db.select().from(eventDedup)).toHaveLength(120);
+
+      const rows = await db.select().from(rollups);
+      expect(rows).toHaveLength(120);
+      expect(new Set(rows.map((row) => row.experimentId)).size).toBe(120);
+      expect(rows.every((row) => row.numerator === 1)).toBe(true);
+    },
+    30_000,
+  );
 });
