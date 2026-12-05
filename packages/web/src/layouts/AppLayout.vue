@@ -11,6 +11,7 @@ interface NavItem {
     | "home"
     | "layers"
     | "experiments"
+    | "metrics"
     | "playground"
     | "members"
     | "tokens"
@@ -23,6 +24,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { key: "home", to: "/", roles: null },
   { key: "layers", to: "/layers", roles: null },
   { key: "experiments", to: "/experiments", roles: null },
+  { key: "metrics", to: "/metrics", roles: null },
   { key: "playground", to: "/playground", roles: null },
   { key: "members", to: "/admin/members", roles: ["tenant_admin"] },
   { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"] },

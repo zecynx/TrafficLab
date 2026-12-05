@@ -45,6 +45,29 @@ interface ExperimentVersion {
   createdAt: string;
 }
 
+/** Attached metrics use the pinned snake_case block from `experiment.get`. */
+interface ExperimentMetric {
+  metric_id: string;
+  name: string;
+  aggregation: Aggregation;
+  direction: Direction;
+  is_guardrail: boolean;
+  is_primary: boolean;
+}
+
+/** `metric.list` rows (camelCase) used to populate the attach picker. */
+interface MetricOption {
+  id: string;
+  name: string;
+  aggregation: Aggregation;
+  direction: Direction;
+  isGuardrail: boolean;
+  attachedCount: number;
+}
+
+type Aggregation = "rate" | "count" | "mean";
+type Direction = "higher_better" | "lower_better";
+
 interface ExperimentDetail {
   id: string;
   layerId: string;
@@ -58,6 +81,7 @@ interface ExperimentDetail {
   createdAt: string;
   configVersion: number;
   variants: Variant[];
+  metrics: ExperimentMetric[];
   versions: ExperimentVersion[];
 }
 
@@ -83,7 +107,7 @@ interface VariantInput {
 }
 
 type StatusAction = "start" | "pause" | "resume" | "archive";
-type Dialog = "edit" | "conclude" | "delete" | null;
+type Dialog = "edit" | "conclude" | "delete" | "attach" | null;
 
 /** The layer bucket space is `[0, 10000)`, so 100 buckets is one percent. */
 const BUCKET_COUNT = 10_000;
@@ -110,9 +134,20 @@ const loadError = ref<string | null>(null);
 const busy = ref<StatusAction | null>(null);
 const actionError = ref<string | null>(null);
 
+const libraryMetrics = ref<MetricOption[]>([]);
+const libraryLoading = ref(false);
+const libraryError = ref<string | null>(null);
+const metricBusy = ref<string | null>(null);
+const metricsError = ref<string | null>(null);
+
 const dialog = ref<Dialog>(null);
 const pending = ref(false);
 const formError = ref<string | null>(null);
+
+const attachForm = reactive<{ metricId: string; isPrimary: boolean }>({
+  metricId: "",
+  isPrimary: true,
+});
 
 const editForm = reactive<{
   name: string;
@@ -309,6 +344,192 @@ async function runStatusAction(action: StatusAction): Promise<void> {
     busy.value = null;
   }
 }
+
+function aggregationLabel(aggregation: Aggregation): string {
+  return t(`page.metrics.aggregation.${aggregation}`);
+}
+
+function directionLabel(direction: Direction): string {
+  return t(`page.metrics.direction.${direction}`);
+}
+
+const attachedMetricIds = computed(
+  () =>
+    new Set(
+      (experiment.value?.metrics ?? []).map((metric) => metric.metric_id),
+    ),
+);
+
+const availableMetrics = computed(() =>
+  libraryMetrics.value.filter((metric) => !attachedMetricIds.value.has(metric.id)),
+);
+
+async function loadMetricLibrary(): Promise<void> {
+  libraryLoading.value = true;
+  libraryError.value = null;
+  try {
+    libraryMetrics.value = await api<MetricOption[]>("/api/actions/metric.list", {
+      method: "POST",
+      body: "{}",
+    });
+  } catch (cause) {
+    libraryError.value = messageFor(cause);
+  } finally {
+    libraryLoading.value = false;
+  }
+}
+
+function openAttach(): void {
+  const exp = experiment.value;
+  if (exp === null || !canWrite.value) return;
+  attachForm.metricId = "";
+  // The first attachment is forced primary by the worker; pre-check it so the
+  // checkbox matches what will happen.
+  attachForm.isPrimary = exp.metrics.length === 0;
+  formError.value = null;
+  libraryError.value = null;
+  metricsError.value = null;
+  dialog.value = "attach";
+  void loadMetricLibrary();
+}
+
+async function submitAttach(): Promise<void> {
+  const exp = experiment.value;
+  if (pending.value || exp === null) return;
+
+  if (attachForm.metricId === "") {
+    formError.value = t("page.experimentDetail.attachRequired");
+    return;
+  }
+
+  pending.value = true;
+  formError.value = null;
+  try {
+    await api("/api/actions/metric.attach", {
+      method: "POST",
+      body: JSON.stringify({
+        experiment_id: exp.id,
+        metric_id: attachForm.metricId,
+        is_primary: attachForm.isPrimary,
+      }),
+    });
+    dialog.value = null;
+    await loadExperiment();
+  } catch (cause) {
+    formError.value = messageFor(cause);
+  } finally {
+    pending.value = false;
+  }
+}
+
+async function detachMetric(metric: ExperimentMetric): Promise<void> {
+  const exp = experiment.value;
+  if (
+    exp === null ||
+    metric.is_primary ||
+    !canWrite.value ||
+    metricBusy.value !== null
+  ) {
+    return;
+  }
+
+  metricBusy.value = metric.metric_id;
+  metricsError.value = null;
+  try {
+    await api("/api/actions/metric.detach", {
+      method: "POST",
+      body: JSON.stringify({
+        experiment_id: exp.id,
+        metric_id: metric.metric_id,
+      }),
+    });
+    await loadExperiment();
+  } catch (cause) {
+    metricsError.value = messageFor(cause);
+  } finally {
+    metricBusy.value = null;
+  }
+}
+
+/**
+ * The worker rejects attaching an already-linked metric, so promoting a
+ * secondary metric means detaching it first and re-attaching it with
+ * `is_primary: true` (which performs the atomic primary swap).
+ */
+async function setPrimaryMetric(metric: ExperimentMetric): Promise<void> {
+  const exp = experiment.value;
+  if (
+    exp === null ||
+    metric.is_primary ||
+    !canWrite.value ||
+    metricBusy.value !== null
+  ) {
+    return;
+  }
+
+  metricBusy.value = metric.metric_id;
+  metricsError.value = null;
+  try {
+    await api("/api/actions/metric.detach", {
+      method: "POST",
+      body: JSON.stringify({
+        experiment_id: exp.id,
+        metric_id: metric.metric_id,
+      }),
+    });
+    await api("/api/actions/metric.attach", {
+      method: "POST",
+      body: JSON.stringify({
+        experiment_id: exp.id,
+        metric_id: metric.metric_id,
+        is_primary: true,
+      }),
+    });
+  } catch (cause) {
+    metricsError.value = messageFor(cause);
+  } finally {
+    // A failed re-attach can leave the secondary detached, so always re-read.
+    await loadExperiment();
+    metricBusy.value = null;
+  }
+}
+
+const metricColumns = computed<UiTableColumn<ExperimentMetric>[]>(() => {
+  const base: UiTableColumn<ExperimentMetric>[] = [
+    { key: "name", label: t("page.experimentDetail.metricName") },
+    {
+      key: "aggregation",
+      label: t("page.experimentDetail.metricAggregation"),
+      width: "110px",
+      formatter: (row) => aggregationLabel(row.aggregation),
+    },
+    {
+      key: "direction",
+      label: t("page.experimentDetail.metricDirection"),
+      width: "110px",
+      formatter: (row) => directionLabel(row.direction),
+    },
+    {
+      key: "is_guardrail",
+      label: t("page.experimentDetail.metricGuardrail"),
+      width: "90px",
+    },
+    {
+      key: "is_primary",
+      label: t("page.experimentDetail.metricPrimary"),
+      width: "90px",
+    },
+  ];
+  if (canWrite.value) {
+    base.push({
+      key: "actions",
+      label: t("common.actions"),
+      width: "170px",
+      align: "right",
+    });
+  }
+  return base;
+});
 
 const versionColumns = computed<UiTableColumn<ExperimentVersion>[]>(() => [
   {
@@ -831,6 +1052,81 @@ async function submitDelete(): Promise<void> {
       </UiCard>
 
       <UiCard
+        :title="t('page.experimentDetail.metricsTitle')"
+        :description="
+          t('page.experimentDetail.metricsDescription', {
+            count: experiment.metrics.length,
+          })
+        "
+      >
+        <template v-if="canWrite" #actions>
+          <UiButton size="sm" variant="secondary" @click="openAttach">
+            {{ t("page.experimentDetail.attach") }}
+          </UiButton>
+        </template>
+
+        <p v-if="metricsError" class="detail-error" role="alert">
+          {{ metricsError }}
+        </p>
+
+        <UiTable
+          :columns="metricColumns"
+          :rows="experiment.metrics"
+          row-key="metric_id"
+          :empty-text="t('page.experimentDetail.metricsEmpty')"
+        >
+          <template #cell-name="{ row }">
+            <span class="metric-name">{{ row.name }}</span>
+          </template>
+          <template #cell-is_guardrail="{ row }">
+            <UiBadge :variant="row.is_guardrail ? 'warning' : 'neutral'">
+              {{
+                row.is_guardrail
+                  ? t("page.metrics.guardrailYes")
+                  : t("page.metrics.guardrailNo")
+              }}
+            </UiBadge>
+          </template>
+          <template #cell-is_primary="{ row }">
+            <UiBadge v-if="row.is_primary" variant="accent">
+              {{ t("page.experimentDetail.primaryBadge") }}
+            </UiBadge>
+            <span v-else class="metric-secondary">—</span>
+          </template>
+          <template #cell-actions="{ row }">
+            <div v-if="canWrite" class="metric-actions">
+              <UiButton
+                v-if="!row.is_primary"
+                size="sm"
+                variant="ghost"
+                :loading="metricBusy === row.metric_id"
+                :disabled="metricBusy !== null"
+                @click="setPrimaryMetric(row)"
+              >
+                {{ t("page.experimentDetail.setPrimary") }}
+              </UiButton>
+              <UiButton
+                v-if="!row.is_primary"
+                size="sm"
+                variant="danger"
+                :disabled="metricBusy !== null"
+                @click="detachMetric(row)"
+              >
+                {{ t("page.experimentDetail.detach") }}
+              </UiButton>
+            </div>
+          </template>
+        </UiTable>
+
+        <p
+          v-if="experiment.metrics.some((metric) => metric.is_primary)"
+          class="detail-hint"
+        >
+          {{ t("page.experimentDetail.primaryLocked") }}
+        </p>
+      </UiCard>
+
+      <UiCard
         :title="t('page.experimentDetail.versionsTitle')"
         :description="
           t('page.experimentDetail.versionsDescription', {
@@ -1119,6 +1415,89 @@ async function submitDelete(): Promise<void> {
         </UiButton>
       </template>
     </AdminModal>
+    <AdminModal
+      v-if="experiment && canWrite && dialog === 'attach'"
+      :title="t('page.experimentDetail.attachTitle')"
+      :description="t('page.experimentDetail.attachDescription')"
+      :close-label="t('common.close')"
+      @close="closeDialog"
+    >
+      <form
+        id="attach-metric-form"
+        class="detail-form"
+        @submit.prevent="submitAttach"
+      >
+        <label class="detail-field">
+          <span class="detail-field__label">
+            {{ t("page.experimentDetail.attachSelect") }}
+          </span>
+          <select
+            v-model="attachForm.metricId"
+            class="detail-select"
+            :disabled="pending || libraryLoading"
+          >
+            <option value="">
+              {{ t("page.experimentDetail.attachPlaceholder") }}
+            </option>
+            <option
+              v-for="metric in availableMetrics"
+              :key="metric.id"
+              :value="metric.id"
+            >
+              {{ metric.name }} · {{ aggregationLabel(metric.aggregation) }}
+            </option>
+          </select>
+        </label>
+
+        <p v-if="libraryLoading" class="detail-hint">
+          {{ t("common.loading") }}
+        </p>
+        <template v-else-if="libraryError">
+          <p class="detail-error" role="alert">{{ libraryError }}</p>
+          <UiButton size="sm" variant="ghost" @click="loadMetricLibrary">
+            {{ t("common.retry") }}
+          </UiButton>
+        </template>
+        <p v-else-if="availableMetrics.length === 0" class="detail-hint">
+          {{ t("page.experimentDetail.attachNoMetrics") }}
+          <RouterLink class="detail-link" to="/metrics">
+            {{ t("page.experimentDetail.attachGoToLibrary") }}
+          </RouterLink>
+        </p>
+
+        <label class="detail-check">
+          <input
+            v-model="attachForm.isPrimary"
+            type="checkbox"
+            :disabled="pending || experiment.metrics.length === 0"
+          />
+          <span>{{ t("page.experimentDetail.attachPrimary") }}</span>
+        </label>
+        <p class="detail-hint">
+          {{ t("page.experimentDetail.attachPrimaryHint") }}
+        </p>
+
+        <p v-if="formError" class="detail-error" role="alert">{{ formError }}</p>
+      </form>
+      <template #footer>
+        <UiButton variant="ghost" :disabled="pending" @click="closeDialog">
+          {{ t("common.cancel") }}
+        </UiButton>
+        <UiButton
+          type="submit"
+          form="attach-metric-form"
+          variant="primary"
+          :loading="pending"
+          :disabled="libraryLoading || availableMetrics.length === 0"
+        >
+          {{
+            pending
+              ? t("page.experimentDetail.attaching")
+              : t("page.experimentDetail.attachSubmit")
+          }}
+        </UiButton>
+      </template>
+    </AdminModal>
   </section>
 </template>
 
@@ -1195,6 +1574,37 @@ async function submitDelete(): Promise<void> {
   color: var(--fg-subtle);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.detail-link {
+  color: var(--accent);
+}
+
+.detail-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.detail-check input {
+  accent-color: var(--accent);
+}
+
+.metric-name {
+  font-weight: 500;
+}
+
+.metric-secondary {
+  color: var(--fg-subtle);
+}
+
+.metric-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
 }
 
 .detail-meta {
