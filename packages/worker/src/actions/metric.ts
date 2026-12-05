@@ -85,6 +85,20 @@ type UpdateMetricInput = z.infer<typeof updateInputSchema>;
 
 const idInputSchema = z.object({ id: z.string() });
 
+const attachInputSchema = z.object({
+  experiment_id: z.string(),
+  metric_id: z.string(),
+  is_primary: z.boolean().optional(),
+});
+
+const detachInputSchema = z.object({
+  experiment_id: z.string(),
+  metric_id: z.string(),
+});
+
+type AttachInput = z.infer<typeof attachInputSchema>;
+type DetachInput = z.infer<typeof detachInputSchema>;
+
 /** Drop the internal tenant key from a metric row before returning it. */
 function serializeMetric(metric: MetricRow): MetricOutput {
   return {
@@ -149,6 +163,28 @@ async function loadMetric(ctx: ActionContext, id: string): Promise<MetricRow> {
     throw new ActionError(404, "not_found");
   }
   return metric;
+}
+
+/** Scope by the actor's tenant so a cross-tenant or unknown id is a 404. */
+async function loadExperimentRef(
+  ctx: ActionContext,
+  id: string,
+): Promise<{ id: string }> {
+  const [experiment] = await ctx.db
+    .select({ id: experiments.id })
+    .from(experiments)
+    .where(
+      and(
+        eq(experiments.id, id),
+        eq(experiments.tenantId, ctx.actor.tenantId),
+      ),
+    )
+    .limit(1);
+
+  if (experiment === undefined) {
+    throw new ActionError(404, "not_found");
+  }
+  return experiment;
 }
 
 export const createMetric = defineAction<
@@ -366,6 +402,120 @@ export const deleteMetric = defineAction({
       }
       throw new ActionError(409, "metric_in_use");
     }
+
+    return { ok: true };
+  },
+});
+
+export const attachMetric = defineAction<AttachInput, { ok: true }>({
+  name: "metric.attach",
+  description:
+    "Attach a metric to an experiment, keeping exactly one primary metric per experiment.",
+  input: attachInputSchema,
+  permission: metricWritePermission,
+  trustDefault: "confirm",
+  // Detail-mode audit records `{ experiment_id, metric_id, is_primary }`.
+  audit: { entity: "experiment" },
+  handler: async (ctx, input) => {
+    const experiment = await loadExperimentRef(ctx, input.experiment_id);
+    const metric = await loadMetric(ctx, input.metric_id);
+
+    const links = await ctx.db
+      .select({
+        metricId: experimentMetrics.metricId,
+        isPrimary: experimentMetrics.isPrimary,
+      })
+      .from(experimentMetrics)
+      .where(eq(experimentMetrics.experimentId, experiment.id));
+
+    if (links.some((link) => link.metricId === metric.id)) {
+      throw new ActionError(409, "already_attached");
+    }
+
+    const hasPrimary = links.some((link) => link.isPrimary);
+    // The first attachment always becomes primary; this keeps "exactly one
+    // primary per experiment" true from the moment a metric is linked.
+    const makePrimary = input.is_primary === true || links.length === 0;
+
+    const insertLink = ctx.db.insert(experimentMetrics).values({
+      id: crypto.randomUUID(),
+      experimentId: experiment.id,
+      metricId: metric.id,
+      isPrimary: makePrimary,
+    });
+
+    try {
+      if (makePrimary && hasPrimary) {
+        // Demote the old primary and promote the new one in one transaction, so
+        // the partial unique index never observes two primary rows.
+        await ctx.db.batch([
+          ctx.db
+            .update(experimentMetrics)
+            .set({ isPrimary: false })
+            .where(
+              and(
+                eq(experimentMetrics.experimentId, experiment.id),
+                eq(experimentMetrics.isPrimary, true),
+              ),
+            ),
+          insertLink,
+        ]);
+      } else {
+        await insertLink;
+      }
+    } catch (error) {
+      // A concurrent attach may slip between the check and the insert.
+      if (
+        isUniqueViolation(
+          error,
+          "experiment_metrics.experiment_id, experiment_metrics.metric_id",
+        )
+      ) {
+        throw new ActionError(409, "already_attached");
+      }
+      throw error;
+    }
+
+    return { ok: true };
+  },
+});
+
+export const detachMetric = defineAction<DetachInput, { ok: true }>({
+  name: "metric.detach",
+  description:
+    "Detach a non-primary metric from an experiment (detach the primary only after promoting another).",
+  input: detachInputSchema,
+  permission: metricWritePermission,
+  trustDefault: "confirm",
+  // Detail-mode audit records `{ experiment_id, metric_id }`.
+  audit: { entity: "experiment" },
+  handler: async (ctx, input) => {
+    const experiment = await loadExperimentRef(ctx, input.experiment_id);
+
+    const [link] = await ctx.db
+      .select({
+        id: experimentMetrics.id,
+        isPrimary: experimentMetrics.isPrimary,
+      })
+      .from(experimentMetrics)
+      .where(
+        and(
+          eq(experimentMetrics.experimentId, experiment.id),
+          eq(experimentMetrics.metricId, input.metric_id),
+        ),
+      )
+      .limit(1);
+
+    if (link === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+    if (link.isPrimary) {
+      throw new ActionError(409, "primary_detach_blocked");
+    }
+
+    await ctx.db
+      .delete(experimentMetrics)
+      .where(eq(experimentMetrics.id, link.id));
 
     return { ok: true };
   },

@@ -3,8 +3,10 @@ import { z } from "zod";
 import { findFreeRange, subRanges } from "../bucketing/allocate";
 import {
   configVersions,
+  experimentMetrics,
   experiments,
   layers,
+  metricDefinitions,
   variants,
   type ExperimentStatus,
   type UnallocatedMode,
@@ -468,7 +470,7 @@ export const listExperiments = defineAction({
 export const getExperiment = defineAction({
   name: "experiment.get",
   description:
-    "Get one experiment with its variants, current config version, and version history.",
+    "Get one experiment with its variants, attached metrics, current config version, and version history.",
   input: z.object({ id: z.string() }),
   permission: experimentReadPermission,
   trustDefault: "auto",
@@ -486,10 +488,46 @@ export const getExperiment = defineAction({
       .where(eq(configVersions.experimentId, experiment.id))
       .orderBy(desc(configVersions.version));
 
+    // The metrics block is pinned to snake_case for the M4 report page. Order
+    // the primary first, then by attach time, so the page renders deterministically.
+    const metricLinks = await ctx.db
+      .select({
+        metricId: experimentMetrics.metricId,
+        name: metricDefinitions.name,
+        aggregation: metricDefinitions.aggregation,
+        direction: metricDefinitions.direction,
+        isGuardrail: metricDefinitions.isGuardrail,
+        isPrimary: experimentMetrics.isPrimary,
+      })
+      .from(experimentMetrics)
+      .innerJoin(
+        metricDefinitions,
+        eq(experimentMetrics.metricId, metricDefinitions.id),
+      )
+      .where(
+        and(
+          eq(experimentMetrics.experimentId, experiment.id),
+          eq(metricDefinitions.tenantId, ctx.actor.tenantId),
+        ),
+      )
+      .orderBy(
+        desc(experimentMetrics.isPrimary),
+        experimentMetrics.createdAt,
+        experimentMetrics.metricId,
+      );
+
     return {
       ...serializeExperiment(experiment),
       configVersion: versions[0]?.version ?? 0,
       variants: variantRows.map(serializeVariant),
+      metrics: metricLinks.map((link) => ({
+        metric_id: link.metricId,
+        name: link.name,
+        aggregation: link.aggregation,
+        direction: link.direction,
+        is_guardrail: link.isGuardrail,
+        is_primary: link.isPrimary,
+      })),
       versions,
     };
   },
