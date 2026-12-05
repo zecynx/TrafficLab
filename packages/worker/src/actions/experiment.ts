@@ -6,6 +6,7 @@ import {
   experiments,
   layers,
   variants,
+  type ExperimentStatus,
   type UnallocatedMode,
 } from "../db/schema";
 import {
@@ -104,6 +105,59 @@ const updateInputSchema = z
       value.variants !== undefined,
     { message: "at least one field must be provided" },
   );
+
+const statusInputSchema = z.object({ id: z.string() });
+
+const conclusionDecisionSchema = z
+  .object({
+    type: z.enum(["rollout", "rollback", "extend"]),
+    variant_key: z.string().trim().min(1).max(32).optional(),
+    reason: z.string().trim().min(1).max(500),
+  })
+  .superRefine((decision, ctx) => {
+    if (decision.type === "rollout" && decision.variant_key === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["variant_key"],
+        message: "rollout decisions require a variant_key",
+      });
+    }
+  });
+
+type ConclusionDecision = z.infer<typeof conclusionDecisionSchema>;
+
+const concludeInputSchema = z.object({
+  id: z.string(),
+  decision: conclusionDecisionSchema,
+});
+
+type StatusAction = "start" | "pause" | "resume" | "conclude" | "archive";
+
+/** Every status action is a single table-driven edge in the state machine. */
+const STATUS_TRANSITIONS: Record<
+  StatusAction,
+  { from: ExperimentStatus[]; to: ExperimentStatus }
+> = {
+  start: { from: ["draft"], to: "running" },
+  pause: { from: ["running"], to: "paused" },
+  resume: { from: ["paused"], to: "running" },
+  conclude: { from: ["running", "paused"], to: "concluded" },
+  archive: { from: ["concluded"], to: "archived" },
+};
+
+interface ExperimentStatusOutput {
+  id: string;
+  status: ExperimentStatus;
+  configVersion: number;
+}
+
+interface TransitionOptions {
+  /** Runs after the status guard but before anything is written. */
+  guard?: (experiment: ExperimentRow, variantRows: VariantRow[]) => void;
+  /** Full replacement for `decision`; omitted leaves the current value. */
+  decision?: ConclusionDecision;
+  changeSummary?: (from: ExperimentStatus, to: ExperimentStatus) => string;
+}
 
 function requireUserId(ctx: ActionContext): string {
   if (ctx.actor.userId === null) {
@@ -634,4 +688,197 @@ export const deleteExperiment = defineAction({
 
     return { ok: true };
   },
+});
+
+/** A failed readiness/transition guard is always a 409 invalid_status. */
+function invalidStatus(message: string): never {
+  const error = new ActionError(409, "invalid_status");
+  // The API envelope only carries the code; keep the reason for server logs.
+  error.message = message;
+  throw error;
+}
+
+/**
+ * The start precondition: an allocated (non-empty) range and a complete,
+ * resolvable variant set. Shares are derived from stored sub-ranges, because
+ * those are exactly what the resolver will use once the experiment runs.
+ */
+function assertStartable(
+  experiment: ExperimentRow,
+  variantRows: VariantRow[],
+): void {
+  const rangeSize = experiment.rangeEnd - experiment.rangeStart;
+  if (rangeSize <= 0) {
+    invalidStatus("experiment range must be allocated before start");
+  }
+  if (variantRows.length < 2) {
+    invalidStatus("start requires at least two variants");
+  }
+
+  const controls = variantRows.filter((variant) => variant.isControl).length;
+  if (controls !== 1) {
+    invalidStatus("start requires exactly one control variant");
+  }
+
+  const covered = variantRows.reduce(
+    (sum, variant) => sum + (variant.subEnd - variant.subStart),
+    0,
+  );
+  if (Math.abs(covered - rangeSize) > SHARE_TOLERANCE) {
+    invalidStatus("variant shares must sum to 1");
+  }
+}
+
+/** A rollout decision must name a variant that belongs to the experiment. */
+function assertRolloutVariant(
+  decision: ConclusionDecision,
+  variantRows: VariantRow[],
+): void {
+  if (decision.type !== "rollout") return;
+  if (!variantRows.some((variant) => variant.key === decision.variant_key)) {
+    invalidParams(
+      "rollout variant_key must reference a variant in this experiment",
+      ["decision", "variant_key"],
+    );
+  }
+}
+
+/**
+ * Single table-driven status transition. Guards run before any write, then the
+ * experiment row and its new config version (with a full snapshot) land in one
+ * batch so a transition can never be observed without its version.
+ */
+async function transitionExperiment(
+  ctx: ActionContext,
+  id: string,
+  action: StatusAction,
+  options: TransitionOptions = {},
+): Promise<ExperimentStatusOutput> {
+  const experiment = await loadExperiment(ctx, id);
+  const rule = STATUS_TRANSITIONS[action];
+  if (!rule.from.includes(experiment.status)) {
+    invalidStatus(
+      `${action} is not allowed from status ${experiment.status}`,
+    );
+  }
+
+  const variantRows = await loadVariants(ctx, experiment.id);
+  options.guard?.(experiment, variantRows);
+
+  const decision =
+    options.decision === undefined ? experiment.decision : options.decision;
+  const updated: ExperimentRow = {
+    ...experiment,
+    status: rule.to,
+    decision,
+  };
+  const version = await nextConfigVersion(ctx, experiment.id);
+  const changeSummary = options.changeSummary
+    ? options.changeSummary(experiment.status, rule.to)
+    : `status ${experiment.status} → ${rule.to}`;
+
+  await ctx.db.batch([
+    ctx.db
+      .update(experiments)
+      .set({ status: rule.to, decision })
+      .where(
+        and(
+          eq(experiments.id, experiment.id),
+          eq(experiments.tenantId, ctx.actor.tenantId),
+        ),
+      ),
+    ctx.db.insert(configVersions).values({
+      id: crypto.randomUUID(),
+      experimentId: experiment.id,
+      version,
+      changeSummary,
+      snapshot: buildSnapshot(updated, variantRows),
+      createdAt: new Date(),
+    }),
+  ]);
+
+  return { id: experiment.id, status: rule.to, configVersion: version };
+}
+
+export const startExperiment = defineAction<
+  z.infer<typeof statusInputSchema>,
+  ExperimentStatusOutput
+>({
+  name: "experiment.start",
+  description:
+    "Start a draft experiment after validating its variant set and allocated range.",
+  input: statusInputSchema,
+  permission: experimentWritePermission,
+  trustDefault: "confirm",
+  audit: { entity: "experiment", entityId: (out) => out.id },
+  handler: async (ctx, input) =>
+    transitionExperiment(ctx, input.id, "start", { guard: assertStartable }),
+});
+
+export const pauseExperiment = defineAction<
+  z.infer<typeof statusInputSchema>,
+  ExperimentStatusOutput
+>({
+  name: "experiment.pause",
+  description:
+    "Pause a running experiment so it immediately stops participating in resolution.",
+  input: statusInputSchema,
+  permission: experimentWritePermission,
+  trustDefault: "confirm",
+  audit: { entity: "experiment", entityId: (out) => out.id },
+  handler: async (ctx, input) =>
+    transitionExperiment(ctx, input.id, "pause"),
+});
+
+export const resumeExperiment = defineAction<
+  z.infer<typeof statusInputSchema>,
+  ExperimentStatusOutput
+>({
+  name: "experiment.resume",
+  description: "Resume a paused experiment, returning it to resolution.",
+  input: statusInputSchema,
+  permission: experimentWritePermission,
+  trustDefault: "confirm",
+  audit: { entity: "experiment", entityId: (out) => out.id },
+  handler: async (ctx, input) =>
+    transitionExperiment(ctx, input.id, "resume"),
+});
+
+export const concludeExperiment = defineAction<
+  { id: string; decision: ConclusionDecision },
+  ExperimentStatusOutput & { decision: ConclusionDecision }
+>({
+  name: "experiment.conclude",
+  description:
+    "Conclude a running or paused experiment with a rollout, rollback, or extend decision.",
+  input: concludeInputSchema,
+  permission: experimentWritePermission,
+  trustDefault: "confirm",
+  audit: { entity: "experiment", entityId: (out) => out.id },
+  handler: async (ctx, input) => {
+    const result = await transitionExperiment(ctx, input.id, "conclude", {
+      guard: (_experiment, variantRows) =>
+        assertRolloutVariant(input.decision, variantRows),
+      decision: input.decision,
+      changeSummary: () =>
+        `concluded: ${input.decision.type}` +
+        (input.decision.variant_key ? ` ${input.decision.variant_key}` : ""),
+    });
+    return { ...result, decision: input.decision };
+  },
+});
+
+export const archiveExperiment = defineAction<
+  z.infer<typeof statusInputSchema>,
+  ExperimentStatusOutput
+>({
+  name: "experiment.archive",
+  description:
+    "Archive a concluded experiment, releasing its range while retaining its history.",
+  input: statusInputSchema,
+  permission: experimentWritePermission,
+  trustDefault: "confirm",
+  audit: { entity: "experiment", entityId: (out) => out.id },
+  handler: async (ctx, input) =>
+    transitionExperiment(ctx, input.id, "archive"),
 });

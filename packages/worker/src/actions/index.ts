@@ -17,10 +17,15 @@ import {
 import { createToken, listTokens, revokeToken } from "./token";
 import { createLayer, deleteLayer, getLayer, listLayers } from "./layer";
 import {
+  archiveExperiment,
+  concludeExperiment,
   createExperiment,
   deleteExperiment,
   getExperiment,
   listExperiments,
+  pauseExperiment,
+  resumeExperiment,
+  startExperiment,
   updateExperiment,
 } from "./experiment";
 
@@ -38,6 +43,11 @@ registerAction(listExperiments);
 registerAction(getExperiment);
 registerAction(updateExperiment);
 registerAction(deleteExperiment);
+registerAction(startExperiment);
+registerAction(pauseExperiment);
+registerAction(resumeExperiment);
+registerAction(concludeExperiment);
+registerAction(archiveExperiment);
 
 registerAction(inviteMember);
 registerAction(listMembers);
