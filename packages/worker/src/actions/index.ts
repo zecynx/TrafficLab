@@ -15,10 +15,16 @@ import {
   resetMemberPassword,
 } from "./member";
 import { createToken, listTokens, revokeToken } from "./token";
+import { createLayer, deleteLayer, getLayer, listLayers } from "./layer";
 
 registerAction(createToken);
 registerAction(listTokens);
 registerAction(revokeToken);
+
+registerAction(createLayer);
+registerAction(listLayers);
+registerAction(getLayer);
+registerAction(deleteLayer);
 
 registerAction(inviteMember);
 registerAction(listMembers);
