@@ -298,7 +298,7 @@ export function resolveBucket(
 - Test: 无组件测试（M1 约定）；`packages/web/src/api/actions.client.test.ts` 可选
 
 **Interfaces:**
-- Produces: 路由 `/layers`、`/playground`；LayersPage：层列表（名称、描述、流量分布条 = 各 running+draft 实验区间占比 + 空闲段）、建层对话框（name/description → 展示生成的 salt）、层内「新建实验」入口（跳实验创建对话框：名称/流量份额滑杆/变体编辑器（key/name/share/payload JSON textarea/is_control 单选）→ 调 experiment.create）；PlaygroundPage：选层 + textarea 粘贴 unit_id（每行一个，≤500）→ 表格展示 unit/bucket/实验/变体/是否对照/payload 预览（调 assignment.assign）。
+- Produces: 路由 `/layers`、`/playground`；LayersPage：层列表（名称、描述、流量分布条 = **所有非 archived 实验区间占用**（running+draft 彩色段、paused/concluded 弱化段）+ 空闲段，评审裁决修订——worker 的 occupiedRanges 排除仅 archived，paused/concluded 仍占位）、建层对话框（name/description → 展示生成的 salt）、层内「新建实验」入口（跳实验创建对话框：名称/流量份额滑杆/变体编辑器（key/name/share/payload JSON textarea/is_control 单选）→ 调 experiment.create）；PlaygroundPage：选层 + textarea 粘贴 unit_id（每行一个，≤500）→ 表格展示 unit/bucket/实验/变体/是否对照/payload 预览（调 assignment.assign）。
 - Consumes: Task 4/5/7 动作、M1 api client/ui/i18n。
 
 - [ ] **Step 1: Write the failing test** — 无（web 按 M1 约定以 build + 人工路径验证；`pnpm --filter web build` 必须过）

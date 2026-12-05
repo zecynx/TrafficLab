@@ -216,6 +216,9 @@ onMounted(loadLayers);
                 max: MAX_UNITS,
               })
             }}
+            <span v-if="overLimit" class="playground-count__limit">
+              {{ t("page.playground.tooManyUnits", { max: MAX_UNITS }) }}
+            </span>
           </span>
 
           <UiButton
@@ -230,7 +233,10 @@ onMounted(loadLayers);
           </UiButton>
         </div>
 
-        <p v-if="!layersLoading && layers.length === 0" class="playground-note">
+        <p
+          v-if="!layersLoading && !loadError && layers.length === 0"
+          class="playground-note"
+        >
           {{ t("page.playground.noLayers") }}
           <RouterLink to="/layers">{{ t("page.layers.create") }}</RouterLink>
         </p>
@@ -295,7 +301,7 @@ onMounted(loadLayers);
       </UiTable>
     </UiCard>
 
-    <UiCard v-else-if="assignments.length === 0 && !pending">
+    <UiCard v-else-if="assignments.length === 0 && !pending && !loadError">
       <p class="playground-empty">{{ t("page.playground.empty") }}</p>
     </UiCard>
   </section>
@@ -399,6 +405,13 @@ onMounted(loadLayers);
   color: var(--fg-subtle);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.playground-count__limit {
+  display: block;
+  margin-top: 2px;
+  color: var(--danger);
 }
 
 .playground-count--invalid {

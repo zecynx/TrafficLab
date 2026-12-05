@@ -9,6 +9,7 @@ import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiCard from "../ui/UiCard.vue";
 import UiInput from "../ui/UiInput.vue";
+import { useAuthStore } from "../stores/auth";
 import { formatDateTime } from "../utils/datetime";
 
 type ExperimentStatus =
@@ -66,6 +67,7 @@ interface DistributionSegment {
   background: string;
   status?: ExperimentStatus;
   free?: boolean;
+  muted?: boolean;
 }
 
 interface SaltState {
@@ -86,8 +88,18 @@ const SEGMENT_COLORS = [
   "var(--warning)",
   "var(--danger)",
 ];
+/**
+ * Paused/concluded experiments still reserve their buckets in the worker, so
+ * they render as a muted hatch rather than looking like free space.
+ */
+const OCCUPYING_FILL =
+  "repeating-linear-gradient(135deg, var(--border-strong) 0, var(--border-strong) 3px, var(--bg-subtle) 3px, var(--bg-subtle) 6px)";
 
 const { t, te } = useI18n();
+const auth = useAuthStore();
+const canWrite = computed(
+  () => auth.role === "tenant_admin" || auth.role === "experimenter",
+);
 
 const layers = ref<Layer[]>([]);
 const loading = ref(false);
@@ -125,33 +137,53 @@ async function loadLayers(): Promise<void> {
   }
 }
 
-/** Draft and running experiments occupy buckets in the distribution bar. */
-function activeExperiments(layer: Layer): LayerExperiment[] {
+/** Draft and running are the only statuses drawn as active (colored) ranges. */
+function isActiveStatus(status: ExperimentStatus): boolean {
+  return status === "draft" || status === "running";
+}
+
+/**
+ * Every non-archived experiment reserves its bucket range: the worker releases
+ * a range only on archive, so paused and concluded experiments still block new
+ * allocations and must occupy the distribution bar too.
+ */
+function occupiedExperiments(layer: Layer): LayerExperiment[] {
   return layer.experiments
-    .filter(
-      (experiment) =>
-        experiment.status === "draft" || experiment.status === "running",
-    )
+    .filter((experiment) => experiment.status !== "archived")
     .sort((left, right) => left.rangeStart - right.rangeStart);
+}
+
+function activeExperiments(layer: Layer): LayerExperiment[] {
+  return occupiedExperiments(layer).filter((experiment) =>
+    isActiveStatus(experiment.status),
+  );
 }
 
 function experimentPercent(experiment: LayerExperiment): number {
   return (experiment.rangeEnd - experiment.rangeStart) / (BUCKET_COUNT / 100);
 }
 
-function activePercentTotal(layer: Layer): number {
-  return activeExperiments(layer).reduce(
+function occupiedPercentTotal(layer: Layer): number {
+  return occupiedExperiments(layer).reduce(
     (total, experiment) => total + experimentPercent(experiment),
     0,
   );
 }
 
 function freePercent(layer: Layer): number {
-  return Math.max(0, 100 - activePercentTotal(layer));
+  return Math.max(0, 100 - occupiedPercentTotal(layer));
 }
 
 function colorForIndex(index: number): string {
   return SEGMENT_COLORS[index % SEGMENT_COLORS.length] ?? "var(--accent)";
+}
+
+function colorForExperiment(layer: Layer, experiment: LayerExperiment): string {
+  if (!isActiveStatus(experiment.status)) return OCCUPYING_FILL;
+  const index = activeExperiments(layer).findIndex(
+    (item) => item.id === experiment.id,
+  );
+  return colorForIndex(index < 0 ? 0 : index);
 }
 
 function freeSegment(start: number, end: number): DistributionSegment {
@@ -165,25 +197,30 @@ function freeSegment(start: number, end: number): DistributionSegment {
 }
 
 /**
- * Walk the active ranges in order, filling every gap with a free segment so
- * the bar always spans the full bucket space.
+ * Walk every occupying range in order, filling only the genuine gaps with a
+ * free segment so the bar always spans the full bucket space and paused or
+ * concluded experiments are never mistaken for free capacity.
  */
 function distributionOf(layer: Layer): DistributionSegment[] {
   const segments: DistributionSegment[] = [];
-  const active = activeExperiments(layer);
+  const occupied = occupiedExperiments(layer);
   let cursor = 0;
+  let activeIndex = 0;
 
-  active.forEach((experiment, index) => {
+  occupied.forEach((experiment) => {
     if (experiment.rangeStart > cursor) {
       segments.push(freeSegment(cursor, experiment.rangeStart));
     }
+    const active = isActiveStatus(experiment.status);
     segments.push({
       key: experiment.id,
       label: experiment.name,
       percent: experimentPercent(experiment),
-      background: colorForIndex(index),
+      background: active ? colorForIndex(activeIndex) : OCCUPYING_FILL,
       status: experiment.status,
+      muted: !active,
     });
+    if (active) activeIndex += 1;
     cursor = experiment.rangeEnd;
   });
 
@@ -220,6 +257,7 @@ function statusVariant(
 }
 
 function openLayerDialog(): void {
+  if (!canWrite.value) return;
   layerForm.name = "";
   layerForm.description = "";
   formError.value = null;
@@ -241,6 +279,7 @@ function defaultVariant(
 }
 
 function openExperimentDialog(layer: Layer): void {
+  if (!canWrite.value) return;
   selectedLayer.value = layer;
   experimentForm.name = "";
   experimentForm.trafficShare = 20;
@@ -433,7 +472,7 @@ onMounted(loadLayers);
         <h1 class="layers-title">{{ t("page.layers.title") }}</h1>
         <p class="layers-description">{{ t("page.layers.description") }}</p>
       </div>
-      <UiButton variant="primary" @click="openLayerDialog">
+      <UiButton v-if="canWrite" variant="primary" @click="openLayerDialog">
         {{ t("page.layers.create") }}
       </UiButton>
     </header>
@@ -442,7 +481,7 @@ onMounted(loadLayers);
 
     <p v-if="loading" class="layers-state">{{ t("common.loading") }}</p>
 
-    <UiCard v-else-if="layers.length === 0">
+    <UiCard v-else-if="!loadError && layers.length === 0">
       <p class="layers-empty">{{ t("page.layers.empty") }}</p>
     </UiCard>
 
@@ -461,7 +500,12 @@ onMounted(loadLayers);
           </div>
         </template>
         <template #actions>
-          <UiButton size="sm" variant="primary" @click="openExperimentDialog(layer)">
+          <UiButton
+            v-if="canWrite"
+            size="sm"
+            variant="primary"
+            @click="openExperimentDialog(layer)"
+          >
             {{ t("page.layers.newExperiment") }}
           </UiButton>
         </template>
@@ -484,6 +528,7 @@ onMounted(loadLayers);
               v-for="segment in distributionOf(layer)"
               :key="segment.key"
               class="layer-bar__segment"
+              :class="{ 'layer-bar__segment--occupied': segment.muted }"
               :style="{ width: `${segment.percent}%`, background: segment.background }"
               :title="segment.label"
             />
@@ -491,13 +536,13 @@ onMounted(loadLayers);
 
           <div class="layer-legend">
             <span
-              v-for="(experiment, index) in activeExperiments(layer)"
+              v-for="experiment in occupiedExperiments(layer)"
               :key="experiment.id"
               class="layer-legend__item"
             >
               <span
                 class="layer-legend__dot"
-                :style="{ background: colorForIndex(index) }"
+                :style="{ background: colorForExperiment(layer, experiment) }"
               />
               <span class="layer-legend__name">{{ experiment.name }}</span>
               <UiBadge :variant="statusVariant(experiment.status)">
@@ -527,7 +572,7 @@ onMounted(loadLayers);
     </div>
 
     <AdminModal
-      v-if="dialog === 'layer'"
+      v-if="canWrite && dialog === 'layer'"
       :title="t('page.layers.createTitle')"
       :description="t('page.layers.createDescription')"
       :close-label="t('common.close')"
@@ -569,7 +614,7 @@ onMounted(loadLayers);
     </AdminModal>
 
     <AdminModal
-      v-if="dialog === 'experiment'"
+      v-if="canWrite && dialog === 'experiment'"
       :title="t('page.layers.expTitle')"
       :description="t('page.layers.expDescription')"
       :close-label="t('common.close')"
@@ -856,6 +901,10 @@ onMounted(loadLayers);
 .layer-bar__segment {
   height: 100%;
   transition: width var(--transition);
+}
+
+.layer-bar__segment--occupied {
+  opacity: 0.9;
 }
 
 .layer-bar__segment + .layer-bar__segment {
