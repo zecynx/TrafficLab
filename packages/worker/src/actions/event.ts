@@ -1,7 +1,12 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DrizzleDb } from "../db/client";
-import { experiments, metricDefinitions, rollups } from "../db/schema";
+import {
+  eventWebhooks,
+  experiments,
+  metricDefinitions,
+  rollups,
+} from "../db/schema";
 import { defineAction, type Permission } from "./types";
 
 /** Any authenticated tenant member (viewer included) may report events. */
@@ -498,5 +503,68 @@ export const backfillEvents = defineAction<BackfillInput, BackfillResult>({
       invalid,
       invalid_samples: invalidSamples,
     };
+  },
+});
+
+/** Webhook configuration is tenant-wide, so only admins may read or write it. */
+const eventWebhookPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin"],
+};
+
+const webhookInputSchema = z.object({ url: z.url().nullable() });
+
+type WebhookInput = z.infer<typeof webhookInputSchema>;
+
+/**
+ * Set the tenant's event export webhook. `url: null` disables export by
+ * deleting the row; a non-null url upserts in place so re-setting the same
+ * tenant never accumulates rows (`tenant_id` is the primary key).
+ */
+export const setWebhook = defineAction<WebhookInput, { ok: true }>({
+  name: "event.setWebhook",
+  description:
+    "Set or disable (url: null) the current tenant's event export webhook URL.",
+  input: webhookInputSchema,
+  permission: eventWebhookPermission,
+  trustDefault: "confirm",
+  audit: { entity: "event_webhook" },
+  handler: async (ctx, input) => {
+    if (input.url === null) {
+      await ctx.db
+        .delete(eventWebhooks)
+        .where(eq(eventWebhooks.tenantId, ctx.actor.tenantId));
+      return { ok: true };
+    }
+
+    await ctx.db
+      .insert(eventWebhooks)
+      .values({ tenantId: ctx.actor.tenantId, url: input.url })
+      .onConflictDoUpdate({
+        target: eventWebhooks.tenantId,
+        set: { url: input.url },
+      });
+
+    return { ok: true };
+  },
+});
+
+/** Read the tenant's webhook config; absent means export is disabled. */
+export const getWebhook = defineAction({
+  name: "event.getWebhook",
+  description:
+    "Get the current tenant's event export webhook URL (null when disabled).",
+  input: z.object({}),
+  permission: eventWebhookPermission,
+  trustDefault: "auto",
+  audit: { entity: "event_webhook", mode: "summary" },
+  handler: async (ctx) => {
+    const [hook] = await ctx.db
+      .select({ url: eventWebhooks.url })
+      .from(eventWebhooks)
+      .where(eq(eventWebhooks.tenantId, ctx.actor.tenantId))
+      .limit(1);
+
+    return { url: hook?.url ?? null };
   },
 });

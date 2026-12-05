@@ -8,6 +8,7 @@ import {
 } from "../bucketing/resolve";
 import { createDb, type DrizzleDb } from "../db/client";
 import {
+  eventWebhooks,
   experimentMetrics,
   experiments,
   layers,
@@ -92,17 +93,64 @@ interface BatchStats extends MessageStats {
   failed: number;
 }
 
+/** Webhook deliveries give up after this long. */
+const WEBHOOK_TIMEOUT_MS = 10_000;
+
 /**
- * Reserved hook filled in by Task 7. It will look up the tenant's
- * `event_webhooks` row, POST the raw event array with a 10s timeout, and
- * swallow delivery failures so aggregation is never affected.
+ * Forward freshly aggregated events to the tenant's configured webhook.
+ *
+ * This is **best-effort** delivery. It runs after the dedup claim and after
+ * rollups are written, and every failure (lookup, network, timeout, non-2xx)
+ * is caught and only logged. It must never throw: the caller's queue retry
+ * re-delivers the message, but the events are already claimed in
+ * `event_dedup`, so they would be skipped and the webhook would still never
+ * arrive. Idempotency is therefore the receiver's concern — duplicate
+ * `event_id`s are not guaranteed to be suppressed across re-deliveries, and a
+ * non-2xx response is not retried.
  */
 export async function forwardWebhook(
-  _env: Env,
-  _tenantId: string,
-  _events: EventInput[],
+  env: Env,
+  tenantId: string,
+  events: EventInput[],
 ): Promise<void> {
-  // Intentionally empty until Task 7 wires webhook delivery.
+  if (events.length === 0) return;
+
+  try {
+    const db = createDb(env);
+    const [hook] = await db
+      .select({ url: eventWebhooks.url })
+      .from(eventWebhooks)
+      .where(eq(eventWebhooks.tenantId, tenantId))
+      .limit(1);
+
+    // No config (or export disabled) -> nothing to deliver.
+    if (hook === undefined) return;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
+    try {
+      const response = await fetch(hook.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(events),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        console.error("event-ingest: webhook delivery failed", {
+          tenantId,
+          status: response.status,
+        });
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch (error) {
+    console.error("event-ingest: webhook delivery error", {
+      tenantId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /** `YYYY-MM-DD` in UTC; `null` when the timestamp has no usable day. */

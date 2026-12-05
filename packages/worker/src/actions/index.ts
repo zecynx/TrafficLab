@@ -38,7 +38,12 @@ import {
   listMetrics,
   updateMetric,
 } from "./metric";
-import { backfillEvents, ingestEvents } from "./event";
+import {
+  backfillEvents,
+  getWebhook,
+  ingestEvents,
+  setWebhook,
+} from "./event";
 
 registerAction(createToken);
 registerAction(listTokens);
@@ -73,6 +78,8 @@ registerAction(detachMetric);
 
 registerAction(ingestEvents);
 registerAction(backfillEvents);
+registerAction(setWebhook);
+registerAction(getWebhook);
 
 registerAction(inviteMember);
 registerAction(listMembers);
