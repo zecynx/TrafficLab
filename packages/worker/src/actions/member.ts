@@ -1,0 +1,202 @@
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { generateToken, hashPassword } from "../auth/crypto";
+import { memberships, users } from "../db/schema";
+import { ActionError, defineAction, type Permission } from "./types";
+
+/** Member management is reserved for tenant admins. */
+const memberManagementPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin"],
+};
+
+/** Collect messages from an error and its nested causes (D1 wraps errors). */
+function errorMessages(error: unknown): string {
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof Error) {
+      messages.push(current.message);
+      current = (current as { cause?: unknown }).cause;
+    } else if (typeof current === "object") {
+      const record = current as { message?: unknown; cause?: unknown };
+      if (typeof record.message === "string") messages.push(record.message);
+      current = record.cause;
+    } else {
+      messages.push(String(current));
+      break;
+    }
+  }
+  return messages.join(" | ");
+}
+
+/** True when the error (or a nested cause) is a D1 UNIQUE violation for a
+ * `table.column` target (matched literally, not as a regular expression). */
+function isUniqueViolation(error: unknown, target: string): boolean {
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`UNIQUE constraint failed:\\s*${escaped}`, "i").test(
+    errorMessages(error),
+  );
+}
+
+export const inviteMember = defineAction<
+  { email: string; name: string; role: "experimenter" | "viewer" },
+  {
+    id: string;
+    email: string;
+    name: string;
+    role: "experimenter" | "viewer";
+    initialPassword: string;
+  }
+>({
+  name: "member.invite",
+  description: "Invite a member to the current tenant.",
+  input: z.object({
+    email: z.email(),
+    name: z.string().trim().min(1),
+    role: z.enum(["experimenter", "viewer"]),
+  }),
+  permission: memberManagementPermission,
+  trustDefault: "confirm",
+  audit: { entity: "user", entityId: (out) => out.id },
+  handler: async (ctx, input) => {
+    const id = crypto.randomUUID();
+    // The initial password is returned exactly once, here; only its Argon2id
+    // hash is stored. `status` falls back to its `"active"` default.
+    const initialPassword = generateToken().slice(0, 12);
+    const passwordHash = await hashPassword(initialPassword);
+
+    try {
+      await ctx.db.batch([
+        ctx.db.insert(users).values({
+          id,
+          email: input.email,
+          name: input.name,
+          passwordHash,
+        }),
+        ctx.db.insert(memberships).values({
+          id: crypto.randomUUID(),
+          userId: id,
+          tenantId: ctx.actor.tenantId,
+          role: input.role,
+        }),
+      ]);
+    } catch (error) {
+      // `users.email` is globally unique, so any existing email (this or
+      // another tenant) maps to email_taken.
+      if (isUniqueViolation(error, "users.email")) {
+        throw new ActionError(409, "email_taken");
+      }
+      throw error;
+    }
+
+    return {
+      id,
+      email: input.email,
+      name: input.name,
+      role: input.role,
+      initialPassword,
+    };
+  },
+});
+
+export const listMembers = defineAction({
+  name: "member.list",
+  description: "List the current tenant's members.",
+  input: z.object({}),
+  permission: memberManagementPermission,
+  trustDefault: "auto",
+  audit: { entity: "user", mode: "summary" },
+  handler: async (ctx) => {
+    return ctx.db
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        role: memberships.role,
+        status: users.status,
+        createdAt: users.createdAt,
+      })
+      .from(memberships)
+      .innerJoin(users, eq(memberships.userId, users.id))
+      .where(eq(memberships.tenantId, ctx.actor.tenantId))
+      .orderBy(memberships.createdAt);
+  },
+});
+
+export const resetMemberPassword = defineAction({
+  name: "member.resetPassword",
+  description: "Reset a member's password and return the new initial password.",
+  input: z.object({ id: z.string() }),
+  permission: memberManagementPermission,
+  trustDefault: "confirm",
+  audit: { entity: "user" },
+  handler: async (ctx, input) => {
+    // Scope by the actor's tenant so a cross-tenant or unknown id is
+    // indistinguishable and maps uniformly to 404.
+    const [membership] = await ctx.db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.userId, input.id),
+          eq(memberships.tenantId, ctx.actor.tenantId),
+        ),
+      )
+      .limit(1);
+
+    if (membership === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    const initialPassword = generateToken().slice(0, 12);
+    const passwordHash = await hashPassword(initialPassword);
+    await ctx.db
+      .update(users)
+      .set({ passwordHash })
+      .where(eq(users.id, input.id));
+
+    return { initialPassword };
+  },
+});
+
+export const disableMember = defineAction({
+  name: "member.disable",
+  description: "Disable a member of the current tenant.",
+  input: z.object({ id: z.string() }),
+  permission: memberManagementPermission,
+  trustDefault: "confirm",
+  audit: { entity: "user" },
+  handler: async (ctx, input) => {
+    // Scope by the actor's tenant so a cross-tenant or unknown id is
+    // indistinguishable and maps uniformly to 404.
+    const [membership] = await ctx.db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.userId, input.id),
+          eq(memberships.tenantId, ctx.actor.tenantId),
+        ),
+      )
+      .limit(1);
+
+    if (membership === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    // We cannot enumerate and delete this user's KV sessions (KV has no
+    // list-by-user), so disabling only flips `users.status`. The session is
+    // still invalidated immediately because `requireAuth` re-checks
+    // `users.status = 'active'` on every request.
+    await ctx.db
+      .update(users)
+      .set({ status: "disabled" })
+      .where(eq(users.id, input.id));
+
+    return { ok: true };
+  },
+});
