@@ -74,7 +74,7 @@
 
 ### 实体
 
-- **Layer（分层）**：一等实体（用户确认的领域顺序：先建层 → 层内建实验 → 实验内分组）。名称（如 UI / 排序 / 召回）、说明；持有 10000 桶空间；同层实验区间互不重叠、区间和 ≤ 10000；层删除需无 running 实验。
+- **Layer（分层）**：一等实体（用户确认的领域顺序：先建层 → 层内建实验 → 实验内分组）。名称（如 UI / 排序 / 召回）、说明；持有 10000 桶空间；同层实验区间互不重叠、区间和 ≤ 10000；层删除需层内**零实验**（任何状态，M2 Task 4 评审裁决修订——杜绝隐藏级联）；archived 实验保留历史，仅可经显式 `experiment.delete` 删除（级联其 variants/config_versions，审计含 experiment id）。
 - **Experiment**：id、名称、所属 layer、占用该层流量比例（决定桶区间大小）、状态机（`draft → running → paused → concluded → archived`，paused ↔ running 可往返）、分组集、config_version、负责人、guardrail 配置、最终决策（`rollout <variant>` / `rollback` / `extend` + 理由，concluded 时必填）。concluded 是终态动作，默认必须人类执行（信任策略可放宽）。（salt 随 M2 裁决移至 Layer 实体。）
 - **Variant**：key、名称、payload（JSON，下发给调用方的配置，如搜索参数）、桶子区间、`is_control` 标志位（每实验恰好一个对照组，builder 检查修订——uplift / 显著性 / SRM 的基准由此明确，不依赖隐式约定）。payload 校验为合法 JSON，内容语义由接入方自定。
 - **MetricDefinition**：名称、事件映射、方向（higher_better / lower_better）、is_guardrail。三种聚合口径（builder 检查修订，我的决定）：

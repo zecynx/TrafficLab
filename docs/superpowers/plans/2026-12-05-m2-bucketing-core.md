@@ -142,7 +142,7 @@ export function resolveBucket(
   - `layer.create`：input `{ name: string(1..64), description?: string(0..256) }` → `{ id, name, salt, description, createdAt }`；salt = `generateToken().slice(0, 16)`；重名 → `409 layer_name_taken`。
   - `layer.list`：input `{}` → 数组 `{ id, name, salt, description, createdAt, experiments: [{ id, name, status, rangeStart, rangeEnd }] }`（前端流量分布条直接可用）。
   - `layer.get`：input `{ id }` → 同 list 单对象；不存在/跨租户 → `404 not_found`。
-  - `layer.delete`：input `{ id }` → `{ ok: true }`；含非 archived 实验 → `409 layer_in_use`（archived 实验随层删除时一并 archive 保留，不允许删层——即必须无实验或全部 archived 才可删）。
+  - `layer.delete`：input `{ id }` → `{ ok: true }`；层内存在任何状态实验 → `409 layer_in_use`（**零实验才可删**，评审裁决修订：杜绝隐藏级联，archived 实验保留历史，仅经显式 experiment.delete 删除）。删除用原子守卫单语句 `DELETE … WHERE id=? AND tenant_id=? AND NOT EXISTS (SELECT 1 FROM experiments WHERE layer_id=?)`，`meta.changes === 0` → 409 或 404 按查询结果区分。
 - Consumes: Task 2 schema、Task 3 crypto（generateToken）、M1 命令层。
 
 - [ ] **Step 1: Write the failing test**
@@ -170,7 +170,7 @@ export function resolveBucket(
   - `experiment.list`：input `{ layer_id? }` → 数组（含 variants 与 config_version 当前值 = max(config_versions.version)）。
   - `experiment.get`：input `{ id }` → 单对象 + variants + 版本历史列表（version, changeSummary, createdAt）。
   - `experiment.update`：input `{ id, name?, traffic_share?, unallocated?, variants? }` → 新版本。区间变更：share 变化 → 重新 findFreeRange 分配全新区间（v1 churn 语义，changeSummary 记录）；variants 变化 → subRanges 重算。每次 config_version+1 + config_versions 行。status 非 draft/paused → `409 experiment_locked`（running 禁止结构性变更；M3 起 running 放量走专门动作——本里程碑保守）。
-  - `experiment.delete`：input `{ id }` → `{ ok: true }`；仅 draft（否则 409）；级联删 variants/config_versions，区间随记录消失释放。
+  - `experiment.delete`：input `{ id }` → `{ ok: true }`；仅 draft 或 archived（否则 409；评审裁决扩展——archived 显式删除级联其 variants/config_versions，保留逐记录破坏性动作语义）；级联删 variants/config_versions，区间随记录消失释放。
   - 版本快照：`snapshot = { experiment: {...}, variants: [...] }` JSON。
 - Consumes: Task 3 allocate/resolve、Task 4 layer 实体、M1 命令层。
 
