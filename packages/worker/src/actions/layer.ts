@@ -1,13 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { generateToken } from "../auth/crypto";
-import {
-  configVersions,
-  experiments,
-  layers,
-  variants,
-  type ExperimentStatus,
-} from "../db/schema";
+import { experiments, layers, type ExperimentStatus } from "../db/schema";
 import {
   ActionError,
   defineAction,
@@ -171,7 +165,7 @@ export const listLayers = defineAction({
       .select(layerColumns)
       .from(layers)
       .where(eq(layers.tenantId, ctx.actor.tenantId))
-      .orderBy(layers.createdAt);
+      .orderBy(layers.createdAt, layers.id);
 
     const grouped = await experimentsByLayer(
       ctx,
@@ -217,63 +211,45 @@ export const getLayer = defineAction({
 
 export const deleteLayer = defineAction({
   name: "layer.delete",
-  description: "Delete a layer that has no active experiments.",
+  description: "Delete a layer that has no experiments of any status.",
   input: z.object({ id: z.string() }),
   permission: layerWritePermission,
   trustDefault: "confirm",
   audit: { entity: "layer" },
   handler: async (ctx, input) => {
-    // Scope by the actor's tenant so a cross-tenant or unknown id is
-    // indistinguishable and maps uniformly to 404.
-    const [layer] = await ctx.db
-      .select({ id: layers.id })
-      .from(layers)
-      .where(
-        and(
-          eq(layers.id, input.id),
-          eq(layers.tenantId, ctx.actor.tenantId),
-        ),
-      )
-      .limit(1);
+    // Atomic guarded delete: the layer is removed only when it belongs to the
+    // actor's tenant and has zero experiments of any status (draft/running/
+    // paused/concluded/archived). Archived experiments are retained history and
+    // are deleted only via an explicit `experiment.delete`, never by a hidden
+    // cascade. Doing the guard in the same statement closes the check-then-
+    // delete race with a concurrent `experiment.create`.
+    const result = await ctx.db.run(sql`
+      DELETE FROM layers
+      WHERE id = ${input.id}
+        AND tenant_id = ${ctx.actor.tenantId}
+        AND NOT EXISTS (
+          SELECT 1 FROM experiments WHERE layer_id = ${input.id}
+        )
+    `);
 
-    if (layer === undefined) {
-      throw new ActionError(404, "not_found");
-    }
+    if (result.meta.changes === 0) {
+      // No row deleted: distinguish "no such layer in this tenant" (404) from
+      // "layer has experiments" (409) with a follow-up read.
+      const [layer] = await ctx.db
+        .select({ id: layers.id })
+        .from(layers)
+        .where(
+          and(
+            eq(layers.id, input.id),
+            eq(layers.tenantId, ctx.actor.tenantId),
+          ),
+        )
+        .limit(1);
 
-    const existing = await ctx.db
-      .select({ id: experiments.id, status: experiments.status })
-      .from(experiments)
-      .where(
-        and(
-          eq(experiments.layerId, input.id),
-          eq(experiments.tenantId, ctx.actor.tenantId),
-        ),
-      );
-
-    // Any non-archived experiment holds its range and blocks deletion.
-    if (existing.some((experiment) => experiment.status !== "archived")) {
+      if (layer === undefined) {
+        throw new ActionError(404, "not_found");
+      }
       throw new ActionError(409, "layer_in_use");
-    }
-
-    // Archived experiments still reference the layer, and the schema's foreign
-    // keys are enforced, so their rows (and children) are removed with it.
-    const archivedIds = existing.map((experiment) => experiment.id);
-    const layerWhere = and(
-      eq(layers.id, input.id),
-      eq(layers.tenantId, ctx.actor.tenantId),
-    );
-
-    if (archivedIds.length > 0) {
-      await ctx.db.batch([
-        ctx.db.delete(variants).where(inArray(variants.experimentId, archivedIds)),
-        ctx.db
-          .delete(configVersions)
-          .where(inArray(configVersions.experimentId, archivedIds)),
-        ctx.db.delete(experiments).where(inArray(experiments.id, archivedIds)),
-        ctx.db.delete(layers).where(layerWhere),
-      ]);
-    } else {
-      await ctx.db.delete(layers).where(layerWhere);
     }
 
     return { ok: true };

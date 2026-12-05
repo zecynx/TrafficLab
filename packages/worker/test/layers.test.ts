@@ -233,7 +233,7 @@ describe("layer actions via HTTP bridge", () => {
     expect(await deleted.json()).toEqual({ error: "layer_in_use" });
   });
 
-  it("delete layer whose experiments are all archived → 200", async () => {
+  it("delete layer with an archived experiment → 409 and archived rows survive untouched", async () => {
     const cookie = await register();
     const { tenantId, userId } = await tenantAndUser();
     const { id } = (await (await createLayer(cookie, { name: "checkout" })).json()) as {
@@ -249,11 +249,56 @@ describe("layer actions via HTTP bridge", () => {
       rangeEnd: 3000,
       createdBy: userId,
     });
+    await db.insert(variants).values({
+      id: "variant-archived-control",
+      experimentId: "exp-archived",
+      key: "control",
+      name: "Control",
+      payload: { color: "blue" },
+      subStart: 0,
+      subEnd: 3000,
+      isControl: true,
+    });
+    await db.insert(configVersions).values({
+      id: "config-archived-1",
+      experimentId: "exp-archived",
+      version: 1,
+      changeSummary: "initial",
+      snapshot: { experiment: { id: "exp-archived" }, variants: [] },
+    });
 
     const deleted = await postJson("/api/actions/layer.delete", { id }, { cookie });
-    expect(deleted.status).toBe(200);
-    expect(await deleted.json()).toEqual({ ok: true });
-    expect(await (await listLayers(cookie)).json()).toEqual([]);
+    expect(deleted.status).toBe(409);
+    expect(await deleted.json()).toEqual({ error: "layer_in_use" });
+
+    // The layer and every archived child row are retained untouched.
+    expect(await (await listLayers(cookie)).json()).toHaveLength(1);
+    expect(
+      await db.select({ id: experiments.id }).from(experiments),
+    ).toEqual([{ id: "exp-archived" }]);
+    expect(
+      await db.select({ id: variants.id }).from(variants),
+    ).toEqual([{ id: "variant-archived-control" }]);
+    expect(
+      await db.select({ id: configVersions.id }).from(configVersions),
+    ).toEqual([{ id: "config-archived-1" }]);
+  });
+
+  it("get and delete with an unknown id in the same tenant → 404", async () => {
+    const cookie = await register();
+    const unknownId = crypto.randomUUID();
+
+    const got = await postJson("/api/actions/layer.get", { id: unknownId }, { cookie });
+    expect(got.status).toBe(404);
+    expect(await got.json()).toEqual({ error: "not_found" });
+
+    const deleted = await postJson(
+      "/api/actions/layer.delete",
+      { id: unknownId },
+      { cookie },
+    );
+    expect(deleted.status).toBe(404);
+    expect(await deleted.json()).toEqual({ error: "not_found" });
   });
 
   it("get and delete with a cross-tenant id → 404", async () => {
