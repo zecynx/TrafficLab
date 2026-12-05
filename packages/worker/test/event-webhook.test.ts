@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env } from "cloudflare:test";
+import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
 import type { EventInput, EventIngestMessage } from "../src/actions/event";
@@ -211,6 +212,20 @@ describe("event.setWebhook / event.getWebhook", () => {
     expect(
       await dispatchAction(base(), actor, "event.getWebhook", {}),
     ).toEqual({ url: null });
+  });
+
+  it("writes a summary audit row without persisting the webhook URL", async () => {
+    const { actor } = await seedActor();
+    const secretUrl = "https://hooks.slack.com/services/T000/B000/SECRET";
+
+    await dispatchAction(base(), actor, "event.setWebhook", { url: secretUrl });
+
+    const [audit] = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, "event.setWebhook"));
+    expect(audit).toBeDefined();
+    expect(audit!.detail).toBeNull();
   });
 
   it("keeps each tenant's webhook config isolated", async () => {

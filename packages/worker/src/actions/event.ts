@@ -528,7 +528,9 @@ export const setWebhook = defineAction<WebhookInput, { ok: true }>({
   input: webhookInputSchema,
   permission: eventWebhookPermission,
   trustDefault: "confirm",
-  audit: { entity: "event_webhook" },
+  // The URL may carry embedded credentials (Slack/Discord-style), so never
+  // persist it in audit detail.
+  audit: { entity: "event_webhook", mode: "summary" },
   handler: async (ctx, input) => {
     if (input.url === null) {
       await ctx.db
