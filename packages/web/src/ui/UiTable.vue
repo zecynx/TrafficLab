@@ -1,14 +1,6 @@
-<script lang="ts">
-export interface UiTableColumn<Row> {
-  key: string;
-  label: string;
-  width?: string;
-  align?: "left" | "center" | "right";
-  formatter?: (row: Row, value: unknown) => string;
-}
-</script>
-
 <script setup lang="ts" generic="T">
+import type { UiTableColumn } from "./types";
+
 const props = withDefaults(
   defineProps<{
     columns: UiTableColumn<T>[];

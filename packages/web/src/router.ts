@@ -10,7 +10,17 @@ import AppLayout from "./layouts/AppLayout.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
-import { useAuthStore } from "./stores/auth";
+import MembersPage from "./pages/admin/MembersPage.vue";
+import TokensPage from "./pages/admin/TokensPage.vue";
+import AuditPage from "./pages/admin/AuditPage.vue";
+import { useAuthStore, type UserRole } from "./stores/auth";
+
+declare module "vue-router" {
+  interface RouteMeta {
+    /** Role required to view the route, enforced by a guard. */
+    role?: UserRole;
+  }
+}
 
 /** Paths that never require a session. */
 const PUBLIC_PATHS = new Set(["/", "/login", "/setup", "/403"]);
@@ -49,6 +59,24 @@ export const routes: RouteRecordRaw[] = [
         path: "",
         name: "home",
         component: HomeView,
+      },
+      {
+        path: "admin/members",
+        name: "admin-members",
+        component: MembersPage,
+        meta: { role: "tenant_admin" },
+      },
+      {
+        path: "admin/tokens",
+        name: "admin-tokens",
+        component: TokensPage,
+        meta: { role: "tenant_admin" },
+      },
+      {
+        path: "admin/audit",
+        name: "admin-audit",
+        component: AuditPage,
+        meta: { role: "tenant_admin" },
       },
     ],
   },
@@ -107,6 +135,33 @@ const router = createRouter({
   routes,
 });
 
+/**
+ * Route-level role guard. The layout hides admin nav entries as a UX
+ * affordance, but this is what keeps a hand-typed `/admin/*` URL from
+ * rendering an admin page for a non-admin. Non-admins land on `/403`.
+ */
+export async function requireRoleGuard(
+  to: RouteLocationNormalized,
+): Promise<true | RouteLocationRaw> {
+  const required = to.meta.role;
+  if (required === undefined) return true;
+
+  const auth = useAuthStore();
+  if (!auth.isAuthenticated) {
+    try {
+      await auth.fetchMe();
+    } catch {
+      // Fall through: an unauthenticated visitor is handled by the redirect.
+    }
+  }
+
+  if (auth.role !== required) {
+    return { path: "/403", replace: true };
+  }
+  return true;
+}
+
 router.beforeEach(requireAuthGuard);
+router.beforeEach(requireRoleGuard);
 
 export default router;

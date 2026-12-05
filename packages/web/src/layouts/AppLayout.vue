@@ -10,18 +10,13 @@ interface NavItem {
   key: "home" | "members" | "tokens" | "audit";
   to: string;
   roles: readonly UserRole[] | null;
-  /**
-   * Admin pages land in Task 11. Until their routes exist the entry stays a
-   * non-clickable placeholder instead of a dead link.
-   */
-  planned?: boolean;
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
   { key: "home", to: "/", roles: null },
-  { key: "members", to: "/admin/members", roles: ["tenant_admin"], planned: true },
-  { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"], planned: true },
-  { key: "audit", to: "/admin/audit", roles: ["tenant_admin"], planned: true },
+  { key: "members", to: "/admin/members", roles: ["tenant_admin"] },
+  { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"] },
+  { key: "audit", to: "/admin/audit", roles: ["tenant_admin"] },
 ];
 
 const { t } = useI18n();
@@ -106,19 +101,9 @@ async function onLogout(): Promise<void> {
         <nav :aria-label="t('layout.menu')">
           <ul class="app-nav">
             <li v-for="item in visibleNav" :key="item.key">
-              <RouterLink
-                v-if="!item.planned"
-                class="app-nav__link"
-                :to="item.to"
-              >
+              <RouterLink class="app-nav__link" :to="item.to">
                 {{ t(`layout.nav.${item.key}`) }}
               </RouterLink>
-              <span v-else class="app-nav__link app-nav__link--planned">
-                {{ t(`layout.nav.${item.key}`) }}
-                <UiBadge variant="neutral">
-                  {{ t("layout.nav.comingSoon") }}
-                </UiBadge>
-              </span>
             </li>
           </ul>
         </nav>
@@ -305,22 +290,9 @@ async function onLogout(): Promise<void> {
   text-decoration: none;
 }
 
-.app-nav__link.router-link-active {
+.app-nav__link.router-link-exact-active {
   background: var(--accent-soft);
   color: var(--accent);
-}
-
-.app-nav__link--planned {
-  cursor: default;
-}
-
-.app-nav__link--planned:hover {
-  background: transparent;
-  color: var(--fg-muted);
-}
-
-.app-nav__link--planned .ui-badge {
-  margin-left: auto;
 }
 
 .app-main {
