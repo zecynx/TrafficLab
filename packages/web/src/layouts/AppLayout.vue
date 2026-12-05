@@ -7,13 +7,15 @@ import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
 
 interface NavItem {
-  key: "home" | "members" | "tokens" | "audit";
+  key: "home" | "layers" | "playground" | "members" | "tokens" | "audit";
   to: string;
   roles: readonly UserRole[] | null;
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
   { key: "home", to: "/", roles: null },
+  { key: "layers", to: "/layers", roles: null },
+  { key: "playground", to: "/playground", roles: null },
   { key: "members", to: "/admin/members", roles: ["tenant_admin"] },
   { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"] },
   { key: "audit", to: "/admin/audit", roles: ["tenant_admin"] },

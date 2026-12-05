@@ -8,7 +8,9 @@ import type {
 import { useI18n } from "vue-i18n";
 import AppLayout from "./layouts/AppLayout.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
+import LayersPage from "./pages/LayersPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
+import PlaygroundPage from "./pages/PlaygroundPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
@@ -59,6 +61,16 @@ export const routes: RouteRecordRaw[] = [
         path: "",
         name: "home",
         component: HomeView,
+      },
+      {
+        path: "layers",
+        name: "layers",
+        component: LayersPage,
+      },
+      {
+        path: "playground",
+        name: "playground",
+        component: PlaygroundPage,
       },
       {
         path: "admin/members",
