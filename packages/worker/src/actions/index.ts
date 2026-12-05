@@ -29,6 +29,13 @@ import {
   updateExperiment,
 } from "./experiment";
 import { assignmentAssign, assignmentConfig } from "./assignment";
+import {
+  createMetric,
+  deleteMetric,
+  getMetric,
+  listMetrics,
+  updateMetric,
+} from "./metric";
 
 registerAction(createToken);
 registerAction(listTokens);
@@ -52,6 +59,12 @@ registerAction(archiveExperiment);
 
 registerAction(assignmentConfig);
 registerAction(assignmentAssign);
+
+registerAction(createMetric);
+registerAction(listMetrics);
+registerAction(getMetric);
+registerAction(updateMetric);
+registerAction(deleteMetric);
 
 registerAction(inviteMember);
 registerAction(listMembers);
