@@ -7,9 +7,12 @@ import { createDb } from "../src/db/client";
 import {
   auditLogs,
   configVersions,
+  experimentMetrics,
   experiments,
   layers,
   memberships,
+  metricDefinitions,
+  rollups,
   setupState,
   tenants,
   users,
@@ -174,6 +177,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await db.delete(auditLogs);
+  await db.delete(rollups);
+  await db.delete(experimentMetrics);
+  await db.delete(metricDefinitions);
   await db.delete(configVersions);
   await db.delete(variants);
   await db.delete(experiments);
@@ -183,6 +189,43 @@ beforeEach(async () => {
   await db.delete(tenants);
   await db.delete(setupState);
 });
+
+/**
+ * Attach one metric and one rollup to an experiment, the two M3 child tables
+ * added after the original experiment-delete cascade was written.
+ */
+async function seedMetricLinkAndRollup(
+  tenantId: string,
+  experimentId: string,
+  suffix: string,
+): Promise<string> {
+  const metricId = `metric-${suffix}`;
+  await db.insert(metricDefinitions).values({
+    id: metricId,
+    tenantId,
+    name: `Metric ${suffix}`,
+    eventName: "purchase",
+    aggregation: "rate",
+    direction: "higher_better",
+  });
+  await db.insert(experimentMetrics).values({
+    id: `link-${suffix}`,
+    experimentId,
+    metricId,
+    isPrimary: true,
+  });
+  await db.insert(rollups).values({
+    id: `rollup-${suffix}`,
+    experimentId,
+    variantKey: "control",
+    metricId,
+    day: "2024-01-01",
+    source: "ingest",
+    numerator: 3,
+    denominator: 10,
+  });
+  return metricId;
+}
 
 describe("experiment.create", () => {
   it("allocates the lowest free range, lays out variants, and writes version 1", async () => {
@@ -661,6 +704,76 @@ describe("experiment.delete", () => {
       { cookie },
     );
     expect(layerDeleted.status).toBe(200);
+  });
+
+  it("deletes a draft experiment with metric links and rollups", async () => {
+    const cookie = await register();
+    const { tenantId } = await tenantAndUser();
+    const layerId = await makeLayer(cookie);
+    const draft = await createExperimentBody(cookie, layerId, {
+      traffic_share: 0.2,
+    });
+    const metricId = await seedMetricLinkAndRollup(
+      tenantId,
+      draft.id,
+      "draft",
+    );
+
+    const deleted = await deleteExperiment(cookie, draft.id);
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true });
+
+    expect(await db.select({ id: experiments.id }).from(experiments)).toEqual([]);
+    expect(await db.select({ id: experimentMetrics.id }).from(experimentMetrics)).toEqual([]);
+    expect(await db.select({ id: rollups.id }).from(rollups)).toEqual([]);
+    // The metric definition belongs to the tenant, not the experiment.
+    expect(
+      await db.select({ id: metricDefinitions.id }).from(metricDefinitions),
+    ).toEqual([{ id: metricId }]);
+  });
+
+  it("deletes an archived experiment with metric links and rollups", async () => {
+    const cookie = await register();
+    const { tenantId, userId } = await tenantAndUser();
+    const layerId = await makeLayer(cookie);
+
+    await db.insert(experiments).values({
+      id: "exp-archived-m3",
+      tenantId,
+      layerId,
+      name: "Archived M3",
+      status: "archived",
+      rangeStart: 0,
+      rangeEnd: 2000,
+      createdBy: userId,
+    });
+    await db.insert(variants).values({
+      id: "variant-archived-m3",
+      experimentId: "exp-archived-m3",
+      key: "control",
+      name: "Control",
+      payload: {},
+      subStart: 0,
+      subEnd: 2000,
+      isControl: true,
+    });
+    const metricId = await seedMetricLinkAndRollup(
+      tenantId,
+      "exp-archived-m3",
+      "archived",
+    );
+
+    const deleted = await deleteExperiment(cookie, "exp-archived-m3");
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true });
+
+    expect(await db.select({ id: experiments.id }).from(experiments)).toEqual([]);
+    expect(await db.select({ id: variants.id }).from(variants)).toEqual([]);
+    expect(await db.select({ id: experimentMetrics.id }).from(experimentMetrics)).toEqual([]);
+    expect(await db.select({ id: rollups.id }).from(rollups)).toEqual([]);
+    expect(
+      await db.select({ id: metricDefinitions.id }).from(metricDefinitions),
+    ).toEqual([{ id: metricId }]);
   });
 
   it("refuses to delete running, paused, or concluded experiments", async () => {

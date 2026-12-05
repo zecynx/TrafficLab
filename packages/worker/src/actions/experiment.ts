@@ -7,6 +7,7 @@ import {
   experiments,
   layers,
   metricDefinitions,
+  rollups,
   variants,
   type ExperimentStatus,
   type UnallocatedMode,
@@ -693,7 +694,7 @@ export const updateExperiment = defineAction<
 export const deleteExperiment = defineAction({
   name: "experiment.delete",
   description:
-    "Delete a draft or archived experiment, cascading its variants and config versions.",
+    "Delete a draft or archived experiment, cascading its variants, config versions, metric links, and rollups.",
   input: z.object({ id: z.string() }),
   permission: experimentWritePermission,
   trustDefault: "confirm",
@@ -710,6 +711,10 @@ export const deleteExperiment = defineAction({
     }
 
     await ctx.db.batch([
+      ctx.db.delete(rollups).where(eq(rollups.experimentId, experiment.id)),
+      ctx.db
+        .delete(experimentMetrics)
+        .where(eq(experimentMetrics.experimentId, experiment.id)),
       ctx.db.delete(variants).where(eq(variants.experimentId, experiment.id)),
       ctx.db
         .delete(configVersions)
