@@ -48,7 +48,7 @@
 - Test: `packages/worker/test/smoke.test.ts`
 
 **Interfaces:**
-- Produces: 根 scripts `pnpm -r test`、`pnpm --filter worker dev/deploy`；worker `Env` interface（`DB: D1Database; SESSIONS: KVNamespace; ASSETS: Fetcher; TEST_MIGRATIONS?: string[]`，注释说明 TEST_MIGRATIONS 仅测试注入）；`GET /api/health → { ok: true }`。
+- Produces: 根 scripts `pnpm -r test`、`pnpm --filter worker dev/deploy`；worker `Env` interface（`DB: D1Database; SESSIONS: KVNamespace; ASSETS: Fetcher; TEST_MIGRATIONS?: { name: string; queries: string[] }[]`，注释说明 TEST_MIGRATIONS 仅测试注入；类型为 readD1Migrations 实际注入值结构）；`GET /api/health → { ok: true }`。
 - Consumes: 无。
 
 - [ ] **Step 1: Write the failing test**
