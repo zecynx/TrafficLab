@@ -293,6 +293,41 @@ describe("metric.attach / metric.detach", () => {
     expect(links).toHaveLength(1);
   });
 
+  it("promotes an existing secondary link atomically when is_primary is true", async () => {
+    const cookie = await register();
+    const { tenantId, userId } = await tenantAndUser();
+    const layerId = await makeLayer(cookie);
+    const experimentId = await seedExperiment(tenantId, userId, layerId);
+    const oldPrimary = await createMetric(cookie, "purchase rate");
+    const secondary = await createMetric(cookie, "revenue");
+
+    await attach(cookie, experimentId, oldPrimary.id);
+    await attach(cookie, experimentId, secondary.id, false);
+
+    const promoted = await attach(cookie, experimentId, secondary.id, true);
+    expect(promoted.status).toBe(200);
+    expect(await promoted.json()).toEqual({ ok: true });
+
+    const links = await db
+      .select()
+      .from(experimentMetrics)
+      .where(eq(experimentMetrics.experimentId, experimentId));
+    expect(links).toHaveLength(2);
+    expect(links.find((link) => link.metricId === oldPrimary.id)).toMatchObject({
+      isPrimary: false,
+    });
+    expect(links.find((link) => link.metricId === secondary.id)).toMatchObject({
+      isPrimary: true,
+    });
+    expect(await primaryLinks(experimentId)).toHaveLength(1);
+
+    // Promoting the link that is already primary is an idempotent success.
+    const again = await attach(cookie, experimentId, secondary.id, true);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ ok: true });
+    expect(await primaryLinks(experimentId)).toHaveLength(1);
+  });
+
   it("blocks detaching the primary, keeps exactly one primary after a secondary detach", async () => {
     const cookie = await register();
     const { tenantId, userId } = await tenantAndUser();

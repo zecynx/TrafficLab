@@ -422,14 +422,46 @@ export const attachMetric = defineAction<AttachInput, { ok: true }>({
 
     const links = await ctx.db
       .select({
+        id: experimentMetrics.id,
         metricId: experimentMetrics.metricId,
         isPrimary: experimentMetrics.isPrimary,
       })
       .from(experimentMetrics)
       .where(eq(experimentMetrics.experimentId, experiment.id));
 
-    if (links.some((link) => link.metricId === metric.id)) {
-      throw new ActionError(409, "already_attached");
+    const existingLink = links.find((link) => link.metricId === metric.id);
+    if (existingLink !== undefined) {
+      // Re-attaching without a promotion request stays a conflict.
+      if (input.is_primary !== true) {
+        throw new ActionError(409, "already_attached");
+      }
+      // Already primary: idempotent success.
+      if (existingLink.isPrimary) {
+        return { ok: true };
+      }
+      // Promote the existing link with the same atomic demote+promote batch as
+      // a new primary attach, so the UI never has to detach first.
+      await ctx.db.batch([
+        ctx.db
+          .update(experimentMetrics)
+          .set({ isPrimary: false })
+          .where(
+            and(
+              eq(experimentMetrics.experimentId, experiment.id),
+              eq(experimentMetrics.isPrimary, true),
+            ),
+          ),
+        ctx.db
+          .update(experimentMetrics)
+          .set({ isPrimary: true })
+          .where(
+            and(
+              eq(experimentMetrics.id, existingLink.id),
+              eq(experimentMetrics.experimentId, experiment.id),
+            ),
+          ),
+      ]);
+      return { ok: true };
     }
 
     const hasPrimary = links.some((link) => link.isPrimary);

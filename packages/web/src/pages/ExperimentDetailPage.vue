@@ -452,9 +452,9 @@ async function detachMetric(metric: ExperimentMetric): Promise<void> {
 }
 
 /**
- * The worker rejects attaching an already-linked metric, so promoting a
- * secondary metric means detaching it first and re-attaching it with
- * `is_primary: true` (which performs the atomic primary swap).
+ * Promoting an already-linked secondary metric is one `metric.attach` call with
+ * `is_primary: true`; the worker demotes the old primary and promotes this link
+ * atomically, so the experiment never loses its primary metric.
  */
 async function setPrimaryMetric(metric: ExperimentMetric): Promise<void> {
   const exp = experiment.value;
@@ -470,13 +470,6 @@ async function setPrimaryMetric(metric: ExperimentMetric): Promise<void> {
   metricBusy.value = metric.metric_id;
   metricsError.value = null;
   try {
-    await api("/api/actions/metric.detach", {
-      method: "POST",
-      body: JSON.stringify({
-        experiment_id: exp.id,
-        metric_id: metric.metric_id,
-      }),
-    });
     await api("/api/actions/metric.attach", {
       method: "POST",
       body: JSON.stringify({
@@ -488,7 +481,6 @@ async function setPrimaryMetric(metric: ExperimentMetric): Promise<void> {
   } catch (cause) {
     metricsError.value = messageFor(cause);
   } finally {
-    // A failed re-attach can leave the secondary detached, so always re-read.
     await loadExperiment();
     metricBusy.value = null;
   }
