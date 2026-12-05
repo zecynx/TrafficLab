@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useAuthStore, type UserRole } from "../stores/auth";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
@@ -30,6 +30,7 @@ const NAV_ITEMS: readonly NavItem[] = [
 ];
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 
@@ -49,6 +50,15 @@ const visibleNav = computed(() =>
 const roleLabel = computed(() =>
   auth.role === null ? "" : t(`layout.role.${auth.role}`),
 );
+
+/**
+ * Section links stay active on their own path and on detail sub-paths
+ * (detail routes are siblings, not nested records). Home is exact-only.
+ */
+function isSectionActive(item: NavItem): boolean {
+  if (item.to === "/") return false;
+  return route.path === item.to || route.path.startsWith(`${item.to}/`);
+}
 
 const userInitial = computed(() => {
   const source = auth.user?.name.trim() || auth.user?.email || "";
@@ -111,7 +121,11 @@ async function onLogout(): Promise<void> {
         <nav :aria-label="t('layout.menu')">
           <ul class="app-nav">
             <li v-for="item in visibleNav" :key="item.key">
-              <RouterLink class="app-nav__link" :to="item.to">
+              <RouterLink
+                class="app-nav__link"
+                :class="{ 'app-nav__link--section-active': isSectionActive(item) }"
+                :to="item.to"
+              >
                 {{ t(`layout.nav.${item.key}`) }}
               </RouterLink>
             </li>
@@ -300,7 +314,8 @@ async function onLogout(): Promise<void> {
   text-decoration: none;
 }
 
-.app-nav__link.router-link-active {
+.app-nav__link.router-link-exact-active,
+.app-nav__link.app-nav__link--section-active {
   background: var(--accent-soft);
   color: var(--accent);
 }
