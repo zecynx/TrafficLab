@@ -193,6 +193,18 @@ function isSignificant(p: number | null): boolean {
   return p !== null && Number.isFinite(p) && p < 0.05;
 }
 
+/**
+ * A rate/count metric counts as SRM exposure when it uses the default
+ * `exposure` denominator. The metric API lets a caller set that explicitly
+ * (`denominator_event: "exposure"`), which the consumer treats exactly like the
+ * omitted (`null`) form, so both must contribute to the observed counts.
+ */
+export function isExposureDenominator(
+  denominatorEvent: string | null,
+): boolean {
+  return denominatorEvent === null || denominatorEvent === "exposure";
+}
+
 /** Variant sub-interval length clamped to the experiment range. */
 function inRangeLength(
   variant: { subStart: number; subEnd: number },
@@ -385,13 +397,14 @@ export async function computeReport(
   }
 
   // SRM observation is the exposure denominator count: sum the denominators of
-  // attached rate/count metrics that use the default `exposure` event.
+  // attached rate/count metrics that use the default `exposure` event, whether
+  // it is omitted (null) or set explicitly to "exposure".
   const exposureMetricIds = new Set(
     metrics
       .filter(
         (metric) =>
           (metric.aggregation === "rate" || metric.aggregation === "count") &&
-          metric.denominatorEvent === null,
+          isExposureDenominator(metric.denominatorEvent),
       )
       .map((metric) => metric.metricId),
   );

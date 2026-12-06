@@ -82,6 +82,8 @@ interface ScenarioOptions {
   status?: ExperimentStatus;
   skewed?: boolean;
   zeroWidthVariant?: boolean;
+  /** Set both rate metrics' denominator event explicitly to "exposure". */
+  explicitExposure?: boolean;
 }
 
 interface Scenario {
@@ -192,17 +194,18 @@ async function seedScenario(options: ScenarioOptions = {}): Promise<Scenario> {
     createdAt: new Date(),
   });
 
+  const denominatorEvent = options.explicitExposure === true ? "exposure" : null;
   const primaryMetricId = await seedMetric(tenantId, {
     aggregation: "rate",
     direction: "higher_better",
     isGuardrail: false,
-    denominatorEvent: null,
+    denominatorEvent,
   });
   const guardrailMetricId = await seedMetric(tenantId, {
     aggregation: "rate",
     direction: "lower_better",
     isGuardrail: true,
-    denominatorEvent: null,
+    denominatorEvent,
   });
   await db.insert(experimentMetrics).values([
     {
@@ -583,6 +586,31 @@ describe("report.refresh", () => {
       "control",
       "treatment",
     ]);
+  });
+
+  it("treats an explicit exposure denominator as SRM exposure", async () => {
+    const scenario = await seedScenario({ explicitExposure: true });
+
+    await dispatchAction(
+      base,
+      actor(scenario.tenantId, "tenant_admin"),
+      "report.refresh",
+      { experiment_id: scenario.experimentId },
+    );
+
+    const [snapshot] = await snapshotsFor(scenario.experimentId);
+    const payload = snapshot!.payload as any;
+
+    // `denominator_event: "exposure"` behaves exactly like the omitted form,
+    // so both exposure metrics' denominators must feed the SRM observation
+    // (primary 1,000 + guardrail 1,000 per arm).
+    expect(payload.srm.available).toBe(true);
+    expect(payload.srm.df).toBe(1);
+    expect(payload.srm.observed).toEqual([
+      { variant_key: "control", count: 2_000 },
+      { variant_key: "treatment", count: 2_000 },
+    ]);
+    expect(payload.srm.breached).toBe(false);
   });
 
   it("records srm_breached alerts for skewed exposure", async () => {
