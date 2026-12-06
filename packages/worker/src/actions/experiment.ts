@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import { findFreeRange, subRanges } from "../bucketing/allocate";
 import {
@@ -215,6 +216,32 @@ function rangeSizeFor(trafficShare: number): number {
   return size;
 }
 
+/** A prepared statement that can be composed into an atomic D1 batch. */
+type BatchStatement = BatchItem<"sqlite">;
+
+/**
+ * The layer's allocation counter. Allocation reads it *before* the occupancy
+ * snapshot (seqlock order): a competing allocation commits its rows and bumps
+ * the counter atomically, so anything that lands after this read invalidates
+ * the guard and the write is rejected instead of overlapping.
+ */
+async function layerAllocationVersion(
+  ctx: ActionContext,
+  layerId: string,
+): Promise<number> {
+  const [row] = await ctx.db
+    .select({ version: layers.allocationVersion })
+    .from(layers)
+    .where(
+      and(eq(layers.id, layerId), eq(layers.tenantId, ctx.actor.tenantId)),
+    )
+    .limit(1);
+  if (row === undefined) {
+    throw new ActionError(404, "not_found");
+  }
+  return row.version;
+}
+
 /**
  * Ranges occupied in a layer. Archived experiments have released their range
  * (their record is retained for history), so they never block allocation.
@@ -340,7 +367,7 @@ export const createExperiment = defineAction<
     const createdBy = requireUserId(ctx);
 
     const [layer] = await ctx.db
-      .select({ id: layers.id })
+      .select({ id: layers.id, allocationVersion: layers.allocationVersion })
       .from(layers)
       .where(
         and(eq(layers.id, input.layer_id), eq(layers.tenantId, tenantId)),
@@ -393,20 +420,66 @@ export const createExperiment = defineAction<
       isControl: variant.is_control,
     }));
 
-    // A draft holds its range immediately; the variant set, the experiment row,
-    // and version 1 land atomically.
-    await ctx.db.batch([
-      ctx.db.insert(experiments).values(experimentRow),
-      ctx.db.insert(variants).values(variantRows),
-      ctx.db.insert(configVersions).values({
-        id: crypto.randomUUID(),
-        experimentId,
-        version: 1,
-        changeSummary: "initial",
-        snapshot: buildSnapshot(experimentRow, variantRows),
-        createdAt: now,
-      }),
+    // A draft holds its range immediately. The whole write is one atomic D1
+    // batch: the experiment row is inserted only while the layer version still
+    // matches the value read above, the children follow that row, and the final
+    // counter bump is the canonical optimistic guard. A lost race inserts
+    // nothing and surfaces as 409 allocation_conflict, so ranges never overlap.
+    // Each raw `SELECT` lists values in the schema's column order (drizzle
+    // derives the insert column list from the table definition).
+    const createdAt = Math.floor(now.getTime() / 1000);
+    const results = await ctx.db.batch([
+      ctx.db.insert(experiments).select(sql`
+        SELECT
+          ${experimentId}, ${tenantId}, ${layer.id}, ${input.name}, 'draft',
+          ${rangeStart}, ${rangeEnd}, ${experimentRow.unallocated}, NULL,
+          ${createdBy}, ${createdAt}
+        WHERE EXISTS (
+          SELECT 1 FROM layers
+          WHERE id = ${layer.id}
+            AND tenant_id = ${tenantId}
+            AND allocation_version = ${layer.allocationVersion}
+        )
+      `),
+      ...variantRows.map((variant) =>
+        ctx.db.insert(variants).select(sql`
+          SELECT
+            ${variant.id}, ${experimentId}, ${variant.key}, ${variant.name},
+            ${JSON.stringify(variant.payload)}, ${variant.subStart},
+            ${variant.subEnd}, ${variant.isControl ? 1 : 0}
+          WHERE EXISTS (
+            SELECT 1 FROM experiments
+            WHERE id = ${experimentId} AND tenant_id = ${tenantId}
+          )
+        `),
+      ),
+      ctx.db.insert(configVersions).select(sql`
+        SELECT
+          ${crypto.randomUUID()}, ${experimentId}, 1, 'initial',
+          ${JSON.stringify(buildSnapshot(experimentRow, variantRows))},
+          ${createdAt}
+        WHERE EXISTS (
+          SELECT 1 FROM experiments
+          WHERE id = ${experimentId} AND tenant_id = ${tenantId}
+        )
+      `),
+      ctx.db
+        .update(layers)
+        .set({ allocationVersion: sql`${layers.allocationVersion} + 1` })
+        .where(
+          and(
+            eq(layers.id, layer.id),
+            eq(layers.tenantId, tenantId),
+            eq(layers.allocationVersion, layer.allocationVersion),
+          ),
+        ),
     ]);
+
+    const [allocation, ...tail] = results;
+    const bump = tail[tail.length - 1]!;
+    if (allocation.meta.changes === 0 || bump.meta.changes === 0) {
+      throw new ActionError(409, "allocation_conflict");
+    }
 
     return { id: experimentId, rangeStart, rangeEnd, configVersion: 1 };
   },
@@ -559,11 +632,16 @@ export const updateExperiment = defineAction<
     let rangeStart = experiment.rangeStart;
     let rangeEnd = experiment.rangeEnd;
     let rangeChanged = false;
+    let layerVersion: number | null = null;
 
     if (input.traffic_share !== undefined) {
       const size = rangeSizeFor(input.traffic_share);
       const currentSize = experiment.rangeEnd - experiment.rangeStart;
       if (size !== currentSize) {
+        // Read the version before the occupancy snapshot (seqlock order): a
+        // competing allocation that lands after this read bumps the counter and
+        // makes the guarded write below fail instead of overlapping.
+        layerVersion = await layerAllocationVersion(ctx, experiment.layerId);
         // Exclude this experiment from the occupancy map: it is moving, and its
         // old range must not block its new one.
         const range = findFreeRange(
@@ -644,42 +722,157 @@ export const updateExperiment = defineAction<
       rangeStart,
       rangeEnd,
     };
-    const versionRow = {
-      id: crypto.randomUUID(),
-      experimentId: experiment.id,
-      version,
-      changeSummary: changes.length > 0 ? changes.join("; ") : "updated",
-      snapshot: buildSnapshot(updatedExperiment, variantRows),
-      createdAt: now,
-    };
 
-    const updateRow = ctx.db
-      .update(experiments)
-      .set({
-        name: updatedExperiment.name,
-        unallocated: updatedExperiment.unallocated,
-        rangeStart,
-        rangeEnd,
-      })
-      .where(
-        and(
-          eq(experiments.id, experiment.id),
-          eq(experiments.tenantId, ctx.actor.tenantId),
-        ),
+    // Every write in the batch is gated by the same predicate, so a concurrent
+    // status transition (start/pause/conclude) or allocation in the layer makes
+    // the whole batch a no-op instead of letting the check-then-act race land.
+    const tenantId = ctx.actor.tenantId;
+    const statusGuard = sql`EXISTS (
+      SELECT 1 FROM experiments
+      WHERE id = ${experiment.id}
+        AND tenant_id = ${tenantId}
+        AND status IN ('draft', 'paused')
+    )`;
+    // A version is only read when the range moves; `-1` can never match a real
+    // counter and keeps the SQL free of null binds if that ever changes.
+    const guardVersion = layerVersion ?? -1;
+    const allocationGuard = rangeChanged
+      ? sql`${statusGuard} AND EXISTS (
+          SELECT 1 FROM layers
+          WHERE id = ${experiment.layerId}
+            AND tenant_id = ${tenantId}
+            AND allocation_version = ${guardVersion}
+        )`
+      : statusGuard;
+
+    const updateConditions = [
+      eq(experiments.id, experiment.id),
+      eq(experiments.tenantId, tenantId),
+      inArray(experiments.status, ["draft", "paused"]),
+    ];
+    if (rangeChanged) {
+      updateConditions.push(
+        sql`EXISTS (
+          SELECT 1 FROM layers
+          WHERE id = ${experiment.layerId}
+            AND tenant_id = ${tenantId}
+            AND allocation_version = ${guardVersion}
+        )`,
       );
+    }
+
+    const statements: BatchStatement[] = [
+      ctx.db
+        .update(experiments)
+        .set(
+          // A non-structural edit must not re-write range columns: they were
+          // read earlier and may have moved in the meantime, which would
+          // resurrect a stale range over a competing allocation.
+          rangeChanged
+            ? {
+                name: updatedExperiment.name,
+                unallocated: updatedExperiment.unallocated,
+                rangeStart,
+                rangeEnd,
+              }
+            : {
+                name: updatedExperiment.name,
+                unallocated: updatedExperiment.unallocated,
+              },
+        )
+        .where(and(...updateConditions)),
+    ];
 
     if (variantsChanged) {
-      await ctx.db.batch([
-        updateRow,
-        ctx.db.delete(variants).where(eq(variants.experimentId, experiment.id)),
-        ctx.db.insert(variants).values(variantRows),
-        ctx.db.insert(configVersions).values(versionRow),
-      ]);
-    } else {
-      await ctx.db.batch([
-        updateRow,
-        ctx.db.insert(configVersions).values(versionRow),
-      ]);
+      statements.push(
+        ctx.db
+          .delete(variants)
+          .where(
+            and(eq(variants.experimentId, experiment.id), allocationGuard),
+          ),
+      );
+      for (const variant of variantRows) {
+        statements.push(
+          ctx.db.insert(variants).select(sql`
+            SELECT
+              ${variant.id}, ${experiment.id}, ${variant.key}, ${variant.name},
+              ${JSON.stringify(variant.payload)}, ${variant.subStart},
+              ${variant.subEnd}, ${variant.isControl ? 1 : 0}
+            WHERE ${allocationGuard}
+          `),
+        );
+      }
+    }
+
+    statements.push(
+      ctx.db.insert(configVersions).select(sql`
+        SELECT
+          ${crypto.randomUUID()}, ${experiment.id}, ${version},
+          ${changes.length > 0 ? changes.join("; ") : "updated"},
+          ${JSON.stringify(buildSnapshot(updatedExperiment, variantRows))},
+          ${Math.floor(now.getTime() / 1000)}
+        WHERE ${allocationGuard}
+      `),
+    );
+
+    if (rangeChanged) {
+      statements.push(
+        ctx.db
+          .update(layers)
+          .set({ allocationVersion: sql`${layers.allocationVersion} + 1` })
+          .where(
+            and(
+              eq(layers.id, experiment.layerId),
+              eq(layers.tenantId, tenantId),
+              eq(layers.allocationVersion, guardVersion),
+              // Same gate as the row update: a status conflict must not burn a
+              // version (otherwise a lost race looks like an allocation conflict).
+              statusGuard,
+            ),
+          ),
+      );
+    }
+
+    const results = await ctx.db.batch(
+      statements as unknown as [BatchStatement, ...BatchStatement[]],
+    );
+
+    if (results[0]!.meta.changes === 0) {
+      // Nothing was written. Distinguish a lost allocation race from the
+      // experiment leaving draft/paused (or disappearing) after the read.
+      if (rangeChanged) {
+        const [currentLayer] = await ctx.db
+          .select({ version: layers.allocationVersion })
+          .from(layers)
+          .where(
+            and(
+              eq(layers.id, experiment.layerId),
+              eq(layers.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
+        if (currentLayer === undefined) {
+          throw new ActionError(404, "not_found");
+        }
+        if (currentLayer.version !== layerVersion) {
+          throw new ActionError(409, "allocation_conflict");
+        }
+      }
+
+      const [current] = await ctx.db
+        .select({ status: experiments.status })
+        .from(experiments)
+        .where(
+          and(
+            eq(experiments.id, experiment.id),
+            eq(experiments.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+      if (current === undefined) {
+        throw new ActionError(404, "not_found");
+      }
+      throw new ActionError(409, "experiment_locked");
     }
 
     return {
@@ -710,24 +903,60 @@ export const deleteExperiment = defineAction({
       throw new ActionError(409, "invalid_status");
     }
 
-    await ctx.db.batch([
-      ctx.db.delete(rollups).where(eq(rollups.experimentId, experiment.id)),
+    // The cascade is one atomic batch whose child deletes only run while the
+    // experiment is still draft/archived, and whose final delete repeats the
+    // status predicate. A concurrent start/pause/conclude between the read
+    // above and the batch therefore leaves every row untouched.
+    const tenantId = ctx.actor.tenantId;
+    const deleteGuard = sql`EXISTS (
+      SELECT 1 FROM experiments
+      WHERE id = ${experiment.id}
+        AND tenant_id = ${tenantId}
+        AND status IN ('draft', 'archived')
+    )`;
+
+    const results = await ctx.db.batch([
+      ctx.db
+        .delete(rollups)
+        .where(and(eq(rollups.experimentId, experiment.id), deleteGuard)),
       ctx.db
         .delete(experimentMetrics)
-        .where(eq(experimentMetrics.experimentId, experiment.id)),
-      ctx.db.delete(variants).where(eq(variants.experimentId, experiment.id)),
+        .where(and(eq(experimentMetrics.experimentId, experiment.id), deleteGuard)),
+      ctx.db
+        .delete(variants)
+        .where(and(eq(variants.experimentId, experiment.id), deleteGuard)),
       ctx.db
         .delete(configVersions)
-        .where(eq(configVersions.experimentId, experiment.id)),
+        .where(and(eq(configVersions.experimentId, experiment.id), deleteGuard)),
       ctx.db
         .delete(experiments)
         .where(
           and(
             eq(experiments.id, experiment.id),
-            eq(experiments.tenantId, ctx.actor.tenantId),
+            eq(experiments.tenantId, tenantId),
+            inArray(experiments.status, ["draft", "archived"]),
           ),
         ),
     ]);
+
+    if (results[results.length - 1]!.meta.changes === 0) {
+      // No row deleted: distinguish "row vanished" (404) from "status moved"
+      // (409) with a follow-up read.
+      const [current] = await ctx.db
+        .select({ status: experiments.status })
+        .from(experiments)
+        .where(
+          and(
+            eq(experiments.id, experiment.id),
+            eq(experiments.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+      if (current === undefined) {
+        throw new ActionError(404, "not_found");
+      }
+      throw new ActionError(409, "invalid_status");
+    }
 
     return { ok: true };
   },

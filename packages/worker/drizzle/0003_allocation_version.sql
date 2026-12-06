@@ -1,0 +1,1 @@
+ALTER TABLE `layers` ADD `allocation_version` integer DEFAULT 0 NOT NULL;

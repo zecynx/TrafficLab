@@ -109,6 +109,12 @@ export const layers = sqliteTable(
     name: text("name").notNull(),
     description: text("description"),
     salt: text("salt").notNull(), // 16 hex
+    /**
+     * Optimistic-concurrency counter for allocation writes. Every commit that
+     * changes the occupied range map increments it; allocators read it before
+     * the occupancy snapshot and only write when it is unchanged.
+     */
+    allocationVersion: integer("allocation_version").notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [unique("layers_tenant_id_name_unique").on(t.tenantId, t.name)],
