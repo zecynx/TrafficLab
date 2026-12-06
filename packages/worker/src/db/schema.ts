@@ -273,3 +273,27 @@ export const eventWebhooks = sqliteTable("event_webhooks", {
   url: text("url").notNull(),
   createdAt: createdAt(),
 });
+
+/**
+ * Computed report snapshot per experiment. `payload` holds the full report
+ * response body as JSON; `alerts` holds the compact list-marker subset so the
+ * experiments list can show warning badges without parsing a full report.
+ */
+export const reportSnapshots = sqliteTable(
+  "report_snapshots",
+  {
+    id: text("id").primaryKey(),
+    experimentId: text("experiment_id").notNull().references(() => experiments.id),
+    computedAt: integer("computed_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    payload: text("payload", { mode: "json" }).notNull(),
+    alerts: text("alerts", { mode: "json" }).notNull(),
+  },
+  (t) => [
+    index("report_snapshots_experiment_id_computed_at_idx").on(
+      t.experimentId,
+      t.computedAt,
+    ),
+  ],
+);
