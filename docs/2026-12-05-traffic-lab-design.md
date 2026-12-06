@@ -80,7 +80,7 @@
 - **MetricDefinition**：名称、事件映射、方向（higher_better / lower_better）、is_guardrail。三种聚合口径（builder 检查修订，我的决定）：
   - `rate`：分子 = 本指标 event_name 计数，分母 = `denominator_event` 计数（默认 `exposure`，可配置为任一约定事件）；
   - `count`：event_name 计数本身（人均值 = count / 曝光计数——M3 计划裁决：v1 分母用曝光事件计数近似「曝光 unit 数」，同一 unit 多次曝光会重复计数，distinct-unit 精确口径进 backlog，文档明示）；
-  - `mean`：对事件的数值取平均，数值取 `value_path`（默认 `props.value`，可配置 props 内路径），非数值事件行忽略。
+  - `mean`：对事件的数值取平均，数值取 `value_path`（默认 `props.value`，可配置 props 内路径），非数值事件行忽略；**方差累加**：rollups 增 `sum_squares` 累加器（数值行同时累加 x²，供 Welch t 计算样本方差，M4 Task 5 评审裁决修订——原 schema 只存 sum/count 致 mean 显著性不可算，为计划缺陷）。
   指标挂实验级（主指标恰好一个）+ 项目级可复用。
 - **EventIngestion**：`POST /api/events` 批量接收 `{unit_id, experiment_id, variant_id?, config_version?, event_id?, event_name, ts, props}`，先进 Queue，消费者按日聚合进 rollup 表。归属与口径（builder 检查修订，我的决定）：
   - `variant_id` 语义 = assignment API/SDK 返回的 variant **key**（M3 计划裁决：字段名沿用 variant_id，内容为变体 key）；缺省或携带值与本实验变体不匹配时，消费者按分桶规范对该 unit 现算归属（确定性规范保证与 SDK/API 口径一致，现算基于当前 live 配置——config_version 漂移的归属偏差文档明示）；建议上报方始终携带 variant_id 与 config_version（SDK 自动填充）。
