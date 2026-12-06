@@ -4,13 +4,13 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M4）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /api/events` 别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。M4 交付统计报告：主指标 uplift 与显著性（z 检验 / Welch t）、SRM、guardrail 判定与建议结论（`report.get` 实时计算）、报告快照刷新（`report.refresh` + Cron 每 30 分钟）、按动作的信任策略（`trust.get` / `trust.set`），以及实验详情报告区与列表告警徽标。姐妹项目联动在 M5。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M5）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /api/events` 别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。M4 交付统计报告：主指标 uplift 与显著性（z 检验 / Welch t）、SRM、guardrail 判定与建议结论（`report.get` 实时计算）、报告快照刷新（`report.refresh` + Cron 每 30 分钟）、按动作的信任策略（`trust.get` / `trust.set`），以及实验详情报告区与列表告警徽标。M5 交付姐妹项目联动：QueryJudge / CaseLoop 连接器（token AES-256-GCM 加密落库、输出恒脱敏、`CREDENTIAL_KEY` 缺失时 fail-closed）、QueryJudge 逐变体测评编排（`link.qjLaunch` 建轮次 → 导共享查询集与逐变体结果集 → 启动）、轮次追踪与 Cron 每 30 分钟状态同步（`23,53 * * * *`）、`report.get` 的 `qj` 指标区块与 `sb` 合同降级区块、`/links` 连接设置页与实验详情联动区；CaseLoop 逐变体 badcase 对比因对方尚无 variant 标签字段按合同降级隐藏（缺口已记入 CaseLoop backlog）。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 详细设计见 [docs/2026-12-05-traffic-lab-design.md](docs/2026-12-05-traffic-lab-design.md)。
 
 ## 产品定位
 
-TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常已经很成熟，正面硬拼没有胜算；本项目的价值锚点是**接入成本**——搜索/推荐团队几小时内接上自己的业务系统，实验上下文还能透传给 QueryJudge / SearchBadcase，让「分流 → 出结论」不出系统。
+TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常已经很成熟，正面硬拼没有胜算；本项目的价值锚点是**接入成本**——搜索/推荐团队几小时内接上自己的业务系统，实验上下文还能透传给 QueryJudge / CaseLoop（原 SearchBadcase），让「分流 → 出结论」不出系统。
 
 产品的核心是**一份确定性分桶规范**：`hash(unit_id + ":" + layer_id + ":" + salt) mod 10000 → bucket ∈ [0, 9999]`，同一层内各实验持有互不重叠的桶区间，变体再在实验区间内切子区间。同一份规范提供三种用法，深浅接入都覆盖：
 
@@ -40,7 +40,9 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | 统计报告 | M4 已交付 | `report.get` 实时计算逐变体 uplift/显著性、SRM、guardrail 与建议结论；实验详情报告区展示，列表页显示 SRM/护栏告警徽标 |
 | 报告刷新 | M4 已交付 | `report.refresh` 手动刷新 + Cron `13,43 * * * *` 每 30 分钟刷新 running 实验快照；v1 每实验只保留最新一条快照 |
 | 信任策略 | M4 已交付 | `trust.get` / `trust.set` 逐动作 `auto` / `confirm`；v1 仅 Cron 的 `report.refresh` 按策略强制，其余动作暂作元数据（M6 enforcement） |
-| 姐妹项目联动 | M5 计划 | QueryJudge 逐变体测评、SearchBadcase 逐变体 badcase 对比 |
+| 姐妹项目连接器 | M5 已交付 | `link.create` / `link.list` / `link.get` / `link.update` / `link.delete` / `link.test`（`/links`）；endpoint + token，AES-256-GCM 加密落库、输出恒脱敏、`CREDENTIAL_KEY` 缺失时 fail-closed |
+| QueryJudge 联动 | M5 已交付 | `experiment.qj.configure` + `link.qjLaunch` 逐变体建轮次 / 导共享查询集 / 导结果集 / 启动；Cron `23,53 * * * *` 同步轮次并拉 NDCG@10，`report.get` 的 `qj` 区块与实验详情联动区展示 |
+| CaseLoop 联动 | M5 合同降级 | 连接与 `link.test` 可用；逐变体 badcase 对比因 CaseLoop 缺 variant 标签字段降级隐藏（`sb: { enabled: false, reason: "caseloop_pending_variant_tag" }`），待对方 backlog 补齐后启用 |
 
 ## 架构：命令层为中心
 
@@ -73,19 +75,20 @@ MCP server ───┘         （同一动作契约）              │
 - **多租户行级隔离**：所有业务表带 `tenant_id`，`Actor` 携带租户与角色；跨租户访问与不存在统一返回 `404`。
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
 - **认证**：登录会话存 KV（`tl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`tl_…`，只存哈希，每人上限 20 个有效 token，已撤销的不计入）。
-- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`；M3 增加 `metric.create` / `metric.list` / `metric.get` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach` 与 `event.ingest` / `event.backfill` / `event.setWebhook` / `event.getWebhook`；M4 增加 `report.get` / `report.refresh` 与 `trust.get` / `trust.set`。
-- **异步管线**：`event.ingest` 只做行级校验并把有效行投递到 Queue，不直接写 rollup；Queue consumer（`packages/worker/src/queues/event-ingest.ts`）负责去重、归属与聚合，Cron（`packages/worker/src/cron/cleanup.ts`）负责过期去重记录清理，另一个 Cron（`packages/worker/src/cron/report-refresh.ts`）每 30 分钟刷新 running 实验的报告快照。`POST /api/events` 是 `event.ingest` 的薄别名，校验、权限、审计与响应完全一致。
+- **姐妹项目凭据**：link token 以 AES-256-GCM 加密落库（`enc:v1:<base64(iv)>:<base64(ct+tag)>`），API 永不返回 token 或密文（只给 `has_token`）；解密只在内存中进行，明文不落库、不进日志与错误消息。主密钥 `CREDENTIAL_KEY` 未配置时，带 token 的写入返回 `503 encryption_not_configured`（fail-closed），不带 token 的连接仍可创建。
+- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`；M3 增加 `metric.create` / `metric.list` / `metric.get` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach` 与 `event.ingest` / `event.backfill` / `event.setWebhook` / `event.getWebhook`；M4 增加 `report.get` / `report.refresh` 与 `trust.get` / `trust.set`；M5 增加 `link.create` / `link.list` / `link.get` / `link.update` / `link.delete` / `link.test`、`experiment.qj.configure` / `experiment.sb.configure` 与 `link.qjLaunch`。
+- **异步管线**：`event.ingest` 只做行级校验并把有效行投递到 Queue，不直接写 rollup；Queue consumer（`packages/worker/src/queues/event-ingest.ts`）负责去重、归属与聚合，Cron（`packages/worker/src/cron/cleanup.ts`）负责过期去重记录清理，另一个 Cron（`packages/worker/src/cron/report-refresh.ts`）每 30 分钟刷新 running 实验的报告快照；`packages/worker/src/cron/qj-sync.ts` 每 30 分钟（:23 / :53）推进 QueryJudge 轮次追踪并拉取完结指标。`POST /api/events` 是 `event.ingest` 的薄别名，校验、权限、审计与响应完全一致。
 
 仓库结构：
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、事件 Queue 消费者、统计报告计算与 Cron（去重清理 / 报告快照） |
-| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验与统计报告、指标库与分配 Playground |
+| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、事件 Queue 消费者、统计报告计算、姐妹项目连接器与 QueryJudge 编排，以及 Cron（去重清理 / 报告快照 / QJ 轮次同步） |
+| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验与统计报告、指标库、分配 Playground、连接设置页（`/links`）与实验联动区 |
 | `packages/sdk` | `@trafficlab/sdk`：零运行时依赖的 TypeScript 本地分桶 SDK |
 | `packages/mcp` | `@trafficlab/mcp`：stdio MCP server，启动时从动作目录生成工具 |
 | `bucketing-vectors` | 冻结的跨语言测试向量（`v1.json`，100 组） |
-| `docs` | 设计文档、分桶规范与实施计划 |
+| `docs` | 设计文档、分桶规范、实施计划与姐妹项目集成 spike（`docs/spikes/`） |
 
 ## 快速开始
 
@@ -131,7 +134,9 @@ pnpm --filter worker dev
 pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 ```
 
-首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。M1–M4 没有 secrets，本地开发无需创建 `.dev.vars`；后续里程碑引入姐妹项目连接器后再用 `wrangler secret put` 配置加密主密钥。
+首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
+
+M5 起姐妹项目连接器需要加密主密钥：只使用 M1–M4 功能时可以跳过；要保存 QueryJudge / CaseLoop 的 token，先复制 `packages/worker/.dev.vars.example` 为 `packages/worker/.dev.vars` 并填入 `CREDENTIAL_KEY`（`openssl rand -hex 32`，或用 32 字节 base64）。未配置时带 token 的写入返回 `503 encryption_not_configured`（fail-closed），不带 token 的连接仍可使用。生产环境用下文的 `wrangler secret put CREDENTIAL_KEY`，不要把 `.dev.vars` 提交到仓库。
 
 ## 部署
 
@@ -153,6 +158,24 @@ bash packages/worker/scripts/deploy.sh
 
 不要单独运行 `wrangler deploy`（或根 `pnpm deploy`）：那样会跳过远程迁移与前端构建。部署前请确认 `packages/worker/wrangler.toml` 中已填入真实的 D1 / KV id，并已 `wrangler login`（CI 中则使用 API token）。
 
+### 凭据加密密钥（CREDENTIAL_KEY）
+
+M5 的姐妹项目连接器把 QueryJudge / CaseLoop 的 API token 加密后存入 D1，主密钥通过 Worker secret 提供：
+
+```bash
+# 生产：生成 32 字节密钥并交互式写入 Worker secret（每个环境各自一份）
+openssl rand -hex 32                                    # 64 位 hex，也接受 32 字节 base64
+pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY
+
+# 本地：复制示例文件后填入密钥（.dev.vars 已被 .gitignore 忽略）
+cp packages/worker/.dev.vars.example packages/worker/.dev.vars
+```
+
+- **未配置时 fail-closed**：`link.create` / `link.update` 携带 token 返回 `503 encryption_not_configured`；不带 token 的连接仍可创建，但 `link.test` 会返回 `no_token`，QJ 发起测评也会被守卫以 `409 qj_not_configured` 拦下，不会静默降级。
+- 已加密的 token 只能用写入时的同一密钥解密。**更换密钥会让既有密文全部无法解密**，需要在 `/links` 重新录入 token；token 是单向门（已存值不能清除，只能覆盖）。
+- `CREDENTIAL_KEY` 不是 `wrangler.toml` binding，文件里只留注释；`deploy.sh` 不会代为写入 secret。首次部署后手动执行一次即可，之后随 Worker 版本保留；CI 部署需要单独通过 `wrangler secret put` 或 Cloudflare API 注入。
+- `.dev.vars` 仅用于本地 `wrangler dev`，不要提交；`.dev.vars.example` 只有占位。
+
 ### 资源清单
 
 | 资源 | 绑定 / 名称 | 用途 | 创建方式 |
@@ -160,12 +183,15 @@ bash packages/worker/scripts/deploy.sh
 | D1 数据库 | `DB` / `trafficlab` | 业务数据（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create trafficlab` |
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
 | Queue | `EVENTS_QUEUE` / `event-ingest` | 事件上报缓冲；producer 与 consumer 同队列（`max_batch_size = 10`、`max_retries = 3`） | `wrangler queues create event-ingest` |
-| Cron Trigger | `37 3 * * *`、`13,43 * * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行；每小时 :13 / :43 刷新 running 实验的报告快照 | `wrangler.toml` 的 `[triggers]`，部署后自动生效 |
+| Secret | `CREDENTIAL_KEY` | AES-256-GCM 主密钥，加密姐妹项目 link token（64 位 hex 或 32 字节 base64） | `wrangler secret put CREDENTIAL_KEY` |
+| Cron Trigger | `37 3 * * *`、`13,43 * * * *`、`23,53 * * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行；每小时 :13 / :43 刷新 running 实验报告快照；每小时 :23 / :53 同步 QueryJudge 轮次并拉取完结指标 | `wrangler.toml` 的 `[triggers]`，部署后自动生效 |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
 
 > **Cron 去重清理**：`wrangler.toml` 声明 `crons = ["37 3 * * *"]`，Cloudflare 每天 03:37 UTC 触发 `packages/worker/src/cron/cleanup.ts`。它按 500 行一批删除 `created_at` 早于 7 天（`604800` 秒）的 `event_dedup` 记录，并在 `audit_logs` 写一条 `system.dedup_cleanup` 审计（`tenant_id = "system"`，记录删除行数）。该清理只影响去重窗口，不删除 rollup；Cron 无需额外资源或手动配置。
 >
 > **Cron 报告快照**：同一 `[triggers]` 还声明 `"13,43 * * * *"`，每小时 :13 / :43 UTC 触发 `packages/worker/src/cron/report-refresh.ts`，为所有租户的 running 实验重算并写入最新报告快照（详见「[刷新机制](#刷新机制)」）。它不写审计，也不影响 rollup 与事件管线。
+>
+> **Cron QueryJudge 同步**：`"23,53 * * * *"` 每 30 分钟触发 `packages/worker/src/cron/qj-sync.ts`，轮询所有非终态（`creating` / `rating`）的 QJ 轮次：QJ 报告完结时拉取 metrics 落追踪行并标记 `done`；轮次被删除（404）标记 `failed`；网络/临时错误保留原状态并把摘要写入 `error`，下轮重试；`creating` 超过 15 分钟仍无轮次 id 视为孤儿并标记 `failed`。连续 3 次网络错误会中止本轮剩余轮询，避免 QJ 宕机拖垮 Cron。该任务不写审计，也不影响事件管线与统计快照。
 
 ### CI 自动部署
 
@@ -583,6 +609,145 @@ curl -sS https://trafficlab.example.com/api/actions/trust.set \
 
 `trust.set` 的 `mode` 只能是 `auto` / `confirm`，`action` 必须是动作目录中已注册的动作名（默认映射是其子集）；未知动作返回 `400 invalid_params`，不会写入无效策略。写入后立即对未来请求生效。**v1 只有 `report.refresh` 会真正读取该策略**：设为 `confirm` 时，Cron 会跳过该租户的定时快照刷新（手动刷新不受影响）；其余动作的映射目前仅作为元数据暴露给 MCP / Agent 与后续里程碑，不会改变动作行为——全量 enforcement 属 M6 backlog。
 
+### QueryJudge 联动
+
+M5 起可以把实验各变体送进 QueryJudge 做逐变体相关性测评：TrafficLab 负责建轮次、导入数据、启动与追踪，QueryJudge 负责评分；轮次完结后 `report.get` 返回该实验最新一批的 NDCG@10，实验详情页联动区按变体展示。全流程的 API 可用性已由 [spike A](docs/spikes/2026-12-06-spike-a-queryjudge-driveability.md) 实测验证。
+
+#### 1. 连接配置
+
+在「连接设置」页（`/links`）新建 `queryjudge` 连接，或调用 `link.create`（仅 `tenant_admin` 可写）：
+
+```bash
+curl -sS https://trafficlab.example.com/api/actions/link.create \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{"type":"queryjudge","name":"QJ 生产","endpoint":"https://queryjudge.example.com","token":"<qj-token>"}'
+# → { "id": "...", "type": "queryjudge", "name": "QJ 生产", "endpoint": "https://queryjudge.example.com", "has_token": true }
+```
+
+- `endpoint` 是 QueryJudge 实例根地址；`link.test` 会请求 `GET {endpoint}/api/auth/me` 验证 token。
+- `token` 写入后只以密文落库：`link.list` / `link.get` / `link.create` 只返回 `has_token`，不会回显 token 或密文。可先省略 token 创建连接，之后用 `link.update` 覆盖（省略或置空 token 会保留旧密文，已存 token 不能清除，只能覆盖）。
+- 对存在的连接，`link.test` 的探测结果以 HTTP 200 返回：`{ "ok": true, "status": 200 }` 或 `{ "ok": false, "error": { "code", "message" } }`；`code` 为 `no_token` / `unauthorized` / `http_error` / `network_error`，消息已脱敏，不含 token。连接 id 不存在返回 `404 not_found`，缺少 `CREDENTIAL_KEY` 返回 `503 encryption_not_configured`，密钥与密文不匹配等内部错误返回不含明文的通用 `500`。
+- 读取（`link.list` / `link.get`）对 `tenant_admin` 与 `experimenter` 开放；创建、修改、删除、测试仅 `tenant_admin`。QJ 连接被实验绑定引用时删除返回 `409 link_in_use`。
+
+#### 2. 数据契约
+
+一次测评由**一份共享查询集 + 每个变体一份结果集**组成，两者都以 CSV 文本提交，TrafficLab 原样转给 QueryJudge 的导入端点：
+
+| 数据 | 固定表头 | 说明 |
+| --- | --- | --- |
+| 共享查询集 `queries_csv` | `text,category,query_type,frequency` | 所有变体共用同一份查询，每个变体的轮次都会导入一次 |
+| 变体结果集 `results_csv` | `query,product_id,title,category,image_url,price,rank,attrs` | 每个变体一份带名次的商品结果；`query` 对应共享查询集的 `text` |
+
+在实验详情页「姐妹项目联动」区填写并启用，或调用 `experiment.qj.configure`（`tenant_admin` / `experimenter`）：
+
+```bash
+curl -sS https://trafficlab.example.com/api/actions/experiment.qj.configure \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "experiment_id": "<experiment-id>",
+    "enabled": true,
+    "queries_csv": "text,category,query_type,frequency\n蓝牙耳机,数码,head,100",
+    "variant_data": [
+      { "variant_key": "control",   "results_csv": "query,product_id,title,category,image_url,price,rank,attrs\n蓝牙耳机,p1,..." },
+      { "variant_key": "treatment", "results_csv": "query,product_id,title,category,image_url,price,rank,attrs\n蓝牙耳机,p2,..." }
+    ]
+  }'
+# → { "ok": true }
+```
+
+- 启用时 `queries_csv` 必填，`variant_data` 必须覆盖实验的**每一个**变体；`variant_key` 必须属于本实验且不可重复，否则整次调用 `400 invalid_params`（不会部分写入）。
+- 停用时可省略 `queries_csv` / `variant_data`，已存 CSV 保留以便再次启用。
+- **不回读**：v1 没有读取已存 CSV 的动作。再次启用并保存时需要重新填写查询集与全部变体结果，UI 会明确提示。
+- **link 绑定语义**：启用时若实验尚未绑定 QJ 连接，自动绑定本租户**最早创建**（按 `created_at`、`id` 排序）的 `queryjudge` 连接；没有 QJ 连接时保存仍成功但 `linkId = null`，由发起测评的守卫兜底（`409 qj_not_configured`）。停用会释放绑定，再次启用重新按最早连接绑定；已绑定的实验会保留当前连接，不会因为租户新增连接而改绑。多连接场景 v1 没有选择器。
+
+#### 3. 发起测评（`link.qjLaunch`）
+
+点击实验详情页的「发起测评」，或调用 `link.qjLaunch`（`tenant_admin` / `experimenter`），入参只有 `experiment_id`：
+
+```bash
+curl -sS https://trafficlab.example.com/api/actions/link.qjLaunch \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{"experiment_id":"<experiment-id>"}'
+```
+
+```json
+{
+  "batch": 1,
+  "rounds": [
+    { "variant_key": "control",   "round_id": "round-...", "status": "rating" },
+    { "variant_key": "treatment", "round_id": "round-...", "status": "rating" }
+  ]
+}
+```
+
+守卫与编排语义：
+
+- 实验必须是 `running` 或 `paused`，否则 `409 invalid_status`。
+- 必须已启用 QJ 联动、已绑定有 token 的连接、且每个变体都有非空结果集，否则 `409 qj_not_configured`。
+- 已有非终态追踪行（`creating` / `rating`）时返回 `409 launch_in_progress`，不会重复建轮次。
+- `batch = 该实验历史最大 batch + 1`。每个变体建一个 QJ 轮次，名称形如 `<实验名> · <variant_key> · batch <n>`；随后依次导入共享查询集、导入该变体结果集、启动轮次。
+- **单个变体失败不会中止整批**：该变体的追踪行标记为 `failed` 并记录错误摘要，其余变体继续。QJ 导入返回的 `skipped` / `queries_unmatched` / `queries_invalid` 非零会视为该变体失败并把计数写进摘要，避免静默跑出残缺轮次。
+- 在建任何追踪行之前失败（例如 QJ 没有可用项目或 enabled LLM config）返回 `502 qj_error`，不会留下半截批次。
+- QueryJudge 没有删除轮次的 API，因此 TrafficLab 只标记不删除：失败的远端轮次会留在 QJ，重新发起会产生新的 batch。
+
+> **llm_panel 前置条件（spike A 结论）**：轮次以 `llm_panel` 模式创建，QJ 实例必须配置**真实可用的 LLM provider**。若 LLM config 指向不可用的装饰端点，LLM 任务会全部失败，轮次停在 `rating` 无法完结；此时可在 QJ 侧调用 `POST /api/rounds/:id/annotate/fallback` 把失败 pair 降级为人工双盲评分后完结。TrafficLab v1 自动使用 QJ 的第一个项目与最多两个 enabled LLM config，不提供项目/config 选择器。
+
+#### 4. 轮次完结与指标拉取
+
+TrafficLab 不在请求线程里等待评分，而是由 Cron `23,53 * * * *` 每 30 分钟同步（见「部署 · [资源清单](#资源清单)」中的 Cron 说明）：
+
+- `GET /api/rounds/:id/progress` 返回 `done` → 再拉 `GET /api/rounds/:id/metrics`，把完整 metrics 落到追踪行并把状态改为 `done`。
+- 仍为 `rating` → 确认追踪行为 `rating`（覆盖 `creating`）并清除临时错误。
+- 轮次被删除（404）→ 追踪行标记 `failed`，不会楔死后续发起。
+- 网络错误或返回非法 JSON → 追踪行保持原状态，错误摘要写入 `error`（连续失败会保留上一次摘要），下个周期重试；连续 3 次网络错误视为 QJ 整体不可达，中止本轮剩余轮询。
+- `creating` 超过 15 分钟仍没有 `qjRoundId` 的孤儿行标记 `failed`。
+
+`report.get` 会附带 `qj` 区块（未启用或没有联动行时为 `null`），只展示**最新 batch**：
+
+```json
+"qj": {
+  "enabled": true,
+  "batch": 1,
+  "variants": [
+    { "variant_key": "control",   "round_status": "done",   "ndcg": { "10": 0.4821 }, "error": null },
+    { "variant_key": "treatment", "round_status": "rating", "ndcg": { "10": null },   "error": null }
+  ]
+}
+```
+
+`round_status` 为 `creating` / `rating` / `done` / `failed`；`ndcg` v1 只暴露 `"10"`（NDCG@10，缺失或未完结为 `null`）；`error` 是该轮次最近一次失败或同步错误摘要。已启用但尚未发起过测评时，区块为 `{ "enabled": true, "variants": [] }`（没有 `batch`）。该区块实时读取追踪表，**不写入报告快照**；列表页徽标仍只读统计快照。
+
+### CaseLoop 联动
+
+连接配置与 QueryJudge 同构：在 `/links` 新建 `caseloop` 连接，或调用 `link.create`（`type: "caseloop"`），同样支持 `link.test`、token 加密与恒脱敏输出。实验侧用 `experiment.sb.configure`（`tenant_admin` / `experimenter`）开关联动；该开关只记录实验级启用状态，不绑定具体连接（连接目前用于租户级配置与连通性测试）：
+
+```bash
+curl -sS https://trafficlab.example.com/api/actions/experiment.sb.configure \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{"experiment_id":"<experiment-id>","enabled":true}'
+# → { "ok": true }
+```
+
+**当前是合同降级状态（M5）**。CaseLoop 的 case 模型没有 `variant_id` / `variant_key` 标签，`case.list` 也没有 variant 过滤或按 variant 的聚合端点，无法把 badcase 真实关联到实验变体。因此 TrafficLab **不伪造**逐版本对比：启用后 `report.get` 返回
+
+```json
+"sb": { "enabled": false, "reason": "caseloop_pending_variant_tag" }
+```
+
+实验详情页显示「合同降级」并隐藏对比区块；未启用时 `sb` 为 `null`。连接本身（endpoint + token + 连通性测试）仍然完整可用。结论与证据见 [spike B](docs/spikes/2026-12-06-spike-b-caseloop-integration.md)。
+
+**启用逐变体对比的条件**：CaseLoop 补齐以下三项后，TrafficLab 才会移除降级分支并消费其数据：
+
+1. `cases` 增加 `variant_id` / `variant_key` 标签字段（上报 / webhook 可携带）；
+2. `case.list` 增加 variant 过滤；
+3. 增加按 variant 的 badcase 计数 / 严重度聚合端点。
+
+缺口已记录在 CaseLoop 仓库的 `docs/backlog.md`，随对方实现推进再更新本节。
+
 ### 事件 Webhook 转发
 
 需要原始事件流（例如落到自己的数仓）时，管理员可配置租户级 webhook：
@@ -640,7 +805,7 @@ env = { TRAFFICLAB_BASE_URL = "https://trafficlab.example.com", TRAFFICLAB_API_T
 
 > 当前 `@trafficlab/mcp` 也是 workspace 私有包（`private: true`），尚未发布到 npm。本地联调先执行 `pnpm --filter @trafficlab/mcp build`，再把上面的 `npx -y @trafficlab/mcp` 换成 `node /path/to/TrafficLab/packages/mcp/dist/index.js`；发布到 npm 后 `npx` 命令即可直接使用。
 
-**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M4 可直接使用 `layer_list`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign`、`metric_create`、`metric_attach`、`event_ingest`、`event_backfill`、`report_get`、`report_refresh`、`trust_get`、`trust_set` 等工具。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
+**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M4 可直接使用 `layer_list`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign`、`metric_create`、`metric_attach`、`event_ingest`、`event_backfill`、`report_get`、`report_refresh`、`trust_get`、`trust_set` 等工具；M5 增加 `link_list`、`link_get`、`link_create`、`link_update`、`link_delete`、`link_test`、`experiment_qj_configure`、`experiment_sb_configure` 与 `link_qjLaunch`。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
 
 ## 开发与验证
 
@@ -652,7 +817,7 @@ pnpm --filter @trafficlab/sdk build                  # SDK 产物（dist/）
 pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/）
 ```
 
-## 已知限制（M4）
+## 已知限制（M5）
 
 - 报告 v1 每个实验只保留**最新一条**快照，没有历史快照列表；列表页徽标读快照，最多滞后约一个 Cron 周期（30 分钟）。需要最新结论时请以实时 `report.get` 为准。
 - Cron 只刷新 `running` 实验；`paused` / `concluded` / `archived` 实验的快照停留在最后一次运行态，除非手动调用 `report.refresh`。
@@ -668,17 +833,25 @@ pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/
 - 只有 `status = "running"` 的实验参与分配（assignment / SDK / Playground）；事件归属在缺少显式 `variant_id` 时也只对 running 实验现算，显式且命中变体 key 的 `variant_id` 不受此限。`experiment.archive` 会释放区间并保留历史，只有 `experiment.delete` 才会真正删除实验及其变体/配置版本。
 - SDK 目前仅提供 TypeScript，且一个 `TrafficLabClient` 对应一个 layer；配置通过拉取 + 轮询更新，没有 server push。SDK 不包含事件上报方法，接入方需按本文档自行 POST 事件。
 - MCP 是 stdio server 骨架，工具集合等于动作目录减去 session-only 动作；HTTP/托管 MCP 与 M6 的全量工具尚未交付。
+- QueryJudge 编排 v1 自动使用 QJ 的第一个项目与最多两个 enabled LLM config，TrafficLab 内没有项目 / LLM config 选择器。
+- QJ 轮次完结依赖 QJ 实例真实可用的 LLM provider：LLM 任务失败时轮次会停在 `rating`，TrafficLab 不会替你判定完结；可在 QJ 侧用 `annotate/fallback` 降级为人工双评后完结（见 [spike A](docs/spikes/2026-12-06-spike-a-queryjudge-driveability.md)）。
+- QueryJudge 没有 delete-round API；TrafficLab 对失败轮次只标记 `failed`、不删除远端数据。每次重新发起都会产生新 batch，旧批次留在 QJ，报告只展示最新 batch。
+- `report.get` 的 QJ 对比 v1 只展示 NDCG@10；更丰富的 k 值与逐类别指标已在追踪行完整保存，但尚未在报告中展示。`qj` / `sb` 区块实时计算，不进入报告快照。
+- 实验联动 CSVs 没有读取接口：再次启用并保存 QJ 配置时必须重新填写查询集与全部变体结果。
+- 每个租户可以有多个 QJ 连接，但实验自动绑定最早创建的一个，v1 没有连接选择器；已绑定实验不会自动改绑。被实验绑定引用的 QJ 连接不能删除（`409 link_in_use`）。
+- link token 是单向门：已存 token 不能清除，只能覆盖；更换 `CREDENTIAL_KEY` 会使既有密文无法解密，需要重新录入全部 token。
+- CaseLoop 逐变体 badcase 对比按合同降级（`caseloop_pending_variant_tag`），仅连接与连通性测试可用；待 CaseLoop 补齐 variant 标签、列表过滤与聚合端点后启用（见 [spike B](docs/spikes/2026-12-06-spike-b-caseloop-integration.md)）。
 - `member.resetPassword` 不会吊销目标用户已登录的会话；现有会话最多仍可存活 7 天（会话 TTL）。后续里程碑将引入按用户的 session versioning，使密码重置立即失效所有已签发会话。
 
-## 与 QueryJudge / SearchBadcase 的三姐妹关系
+## 与 QueryJudge / CaseLoop 的三姐妹关系
 
 三个项目拼成搜索质量工作流的完整闭环——**分发 → 评估 → 归因修复**：
 
 - **QueryJudge**（工作区中的 `../RelevanceEvaluation`）回答「整体好不好」：组织双盲双评、专家仲裁、LLM 评分员与 NDCG 指标回归，面向离线相关性测评轮次。
-- **SearchBadcase**（工作区中的 `../SearchBadcase`）回答「具体 case 修没修好」：把 badcase 收进结构化台账，跟踪上报 → 归因 → 修复 → 验证 → 复发检测。
+- **CaseLoop**（原 SearchBadcase，工作区中的 `../CaseLoop`）回答「具体 case 修没修好」：把 badcase 收进结构化台账，跟踪上报 → 归因 → 修复 → 验证 → 复发检测。
 - **TrafficLab**（本项目）回答「流量怎么分、哪个版本更好」：确定性分桶 + A/B 实验 + 内置轻量统计层，让「分流 → 出结论」留在同一个系统里。
 
-三者相互独立、松耦合，不做彼此的功能替代；共享同一套技术选型与安全模式（pnpm monorepo、Cloudflare Workers + Hono、D1 + Drizzle、KV 会话、多租户行级隔离、AGPL v3）。M5 将提供可选连接器：对实验各变体触发 QueryJudge 测评、按变体对比 SearchBadcase 的 badcase；未配置时对应区块优雅降级。
+三者相互独立、松耦合，不做彼此的功能替代；共享同一套技术选型与安全模式（pnpm monorepo、Cloudflare Workers + Hono、D1 + Drizzle、KV 会话、多租户行级隔离、AGPL v3）。M5 已交付可选连接器：对实验各变体触发 QueryJudge 测评并把 NDCG 对比进报告；CaseLoop 连接与测试可用，但逐变体 badcase 对比因对方尚无 variant 标签按合同降级，待其 backlog 补齐后启用。未配置时对应区块优雅降级。
 
 ## 许可证
 
