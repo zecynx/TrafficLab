@@ -70,7 +70,7 @@ const reportRefreshInputSchema = z.object({
 });
 
 const reportGetInputSchema = z.object({
-  experiment_id: z.string(),
+  experiment_id: z.string().min(1),
 });
 
 const trustGetInputSchema = z.object({});

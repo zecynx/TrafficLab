@@ -417,6 +417,16 @@ describe("report.get", () => {
     ).rejects.toMatchObject({ status: 400, code: "no_metrics" });
   });
 
+  it("rejects an empty experiment id as 400 invalid_params", async () => {
+    const scenario = await seedBase();
+
+    await expect(
+      dispatchAction(base, actor(scenario.tenantId, "tenant_admin"), "report.get", {
+        experiment_id: "",
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_params" });
+  });
+
   it("returns 404 for an unknown or cross-tenant experiment", async () => {
     const scenario = await seedBase();
     const otherTenantId = await seedTenant();
