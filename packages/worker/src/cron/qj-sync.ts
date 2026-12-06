@@ -227,7 +227,9 @@ async function confirmRating(
 /**
  * Resolve every link token used by this sweep up front, tenant-scoped. A missing
  * credential key skips the whole cycle (environment outage); per-link failures
- * are returned so their rows fail closed instead of wedging the launch guard.
+ * are returned so their rows record a retry summary instead of becoming
+ * terminal — the QJ round may still be alive and recover once the credential is
+ * fixed.
  */
 async function resolveTokens(
   db: DrizzleDb,
@@ -409,6 +411,9 @@ export async function handleQjSync(env: Env): Promise<void> {
     let outageAborted = false;
     for (const [index, row] of rows.entries()) {
       if (row.linkId === null || row.endpoint === null) {
+        // The user disabled QJ (or the bound link was deleted). That is an
+        // explicit terminal intent: fail in-flight rows instead of wedging
+        // every future launch on a permanently non-terminal row.
         await markFailed(db, row, "QueryJudge link is not configured");
         stats.failed += 1;
         continue;
@@ -417,15 +422,19 @@ export async function handleQjSync(env: Env): Promise<void> {
       const key = linkKey({ tenantId: row.tenantId, linkId: row.linkId });
       const tokenError = resolved.errors.get(key);
       if (tokenError !== undefined) {
-        await markFailed(db, row, tokenError);
-        stats.failed += 1;
+        // A credential/decrypt failure (e.g. CREDENTIAL_KEY rotated after the
+        // ciphertext was written) is not terminal: the QJ round is still alive,
+        // so keep the row non-terminal and self-heal once the key is restored.
+        // The launch_in_progress guard correctly stays wedged meanwhile.
+        await recordRetry(db, row, tokenError);
+        stats.retried += 1;
         continue;
       }
 
       const token = resolved.tokens.get(key);
       if (token === undefined) {
-        await markFailed(db, row, "QueryJudge link has no token");
-        stats.failed += 1;
+        await recordRetry(db, row, "QueryJudge link token is unavailable");
+        stats.retried += 1;
         continue;
       }
 

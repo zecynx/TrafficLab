@@ -627,7 +627,8 @@ curl -sS https://trafficlab.example.com/api/actions/link.create \
 
 - `endpoint` 是 QueryJudge 实例根地址；`link.test` 会请求 `GET {endpoint}/api/auth/me` 验证 token。
 - `token` 写入后只以密文落库：`link.list` / `link.get` / `link.create` 只返回 `has_token`，不会回显 token 或密文。可先省略 token 创建连接，之后用 `link.update` 覆盖（省略或置空 token 会保留旧密文，已存 token 不能清除，只能覆盖）。
-- 对存在的连接，`link.test` 的探测结果以 HTTP 200 返回：`{ "ok": true, "status": 200 }` 或 `{ "ok": false, "error": { "code", "message" } }`；`code` 为 `no_token` / `unauthorized` / `http_error` / `network_error`，消息已脱敏，不含 token。连接 id 不存在返回 `404 not_found`，缺少 `CREDENTIAL_KEY` 返回 `503 encryption_not_configured`，密钥与密文不匹配等内部错误返回不含明文的通用 `500`。
+- 对存在的连接，`link.test` 的探测结果以 HTTP 200 返回：`{ "ok": true, "status": 200 }` 或 `{ "ok": false, "error": { "code", "message" } }`；`code` 为 `no_token` / `unauthorized` / `http_error` / `network_error`，消息已脱敏，不含 token。无 token 的连接固定返回 HTTP 200 的 `{ "ok": false, "error": { "code": "no_token" } }`；**带 token 的连接**在缺少 `CREDENTIAL_KEY` 时返回 `503 encryption_not_configured`。连接 id 不存在返回 `404 not_found`，密钥与密文不匹配等内部错误返回不含明文的通用 `500`。
+- **信任边界**：`link.test` 与发起测评都会把 token 发往连接配置的 `endpoint`；该 endpoint 就是信任边界，只应配置可信的 QueryJudge / CaseLoop 实例。
 - 读取（`link.list` / `link.get`）对 `tenant_admin` 与 `experimenter` 开放；创建、修改、删除、测试仅 `tenant_admin`。QJ 连接被实验绑定引用时删除返回 `409 link_in_use`。
 
 #### 2. 数据契约
@@ -636,7 +637,7 @@ curl -sS https://trafficlab.example.com/api/actions/link.create \
 
 | 数据 | 固定表头 | 说明 |
 | --- | --- | --- |
-| 共享查询集 `queries_csv` | `text,category,query_type,frequency` | 所有变体共用同一份查询，每个变体的轮次都会导入一次 |
+| 共享查询集 `queries_csv` | `text,category,query_type,frequency` | 所有变体共用同一份查询，每次发起测评只导入一次到项目查询库（QJ 对库内已有内容去重） |
 | 变体结果集 `results_csv` | `query,product_id,title,category,image_url,price,rank,attrs` | 每个变体一份带名次的商品结果；`query` 对应共享查询集的 `text` |
 
 在实验详情页「姐妹项目联动」区填写并启用，或调用 `experiment.qj.configure`（`tenant_admin` / `experimenter`）：
@@ -658,7 +659,7 @@ curl -sS https://trafficlab.example.com/api/actions/experiment.qj.configure \
 ```
 
 - 启用时 `queries_csv` 必填，`variant_data` 必须覆盖实验的**每一个**变体；`variant_key` 必须属于本实验且不可重复，否则整次调用 `400 invalid_params`（不会部分写入）。
-- 停用时可省略 `queries_csv` / `variant_data`，已存 CSV 保留以便再次启用。
+- 停用时可省略 `queries_csv` / `variant_data`；停用只在数据库中保留已存 CSV，但 v1 没有读取回填（见下条），再次启用仍需重新提交 `queries_csv` 与全部变体的 `variant_data`。
 - **不回读**：v1 没有读取已存 CSV 的动作。再次启用并保存时需要重新填写查询集与全部变体结果，UI 会明确提示。
 - **link 绑定语义**：启用时若实验尚未绑定 QJ 连接，自动绑定本租户**最早创建**（按 `created_at`、`id` 排序）的 `queryjudge` 连接；没有 QJ 连接时保存仍成功但 `linkId = null`，由发起测评的守卫兜底（`409 qj_not_configured`）。停用会释放绑定，再次启用重新按最早连接绑定；已绑定的实验会保留当前连接，不会因为租户新增连接而改绑。多连接场景 v1 没有选择器。
 
@@ -688,8 +689,9 @@ curl -sS https://trafficlab.example.com/api/actions/link.qjLaunch \
 - 实验必须是 `running` 或 `paused`，否则 `409 invalid_status`。
 - 必须已启用 QJ 联动、已绑定有 token 的连接、且每个变体都有非空结果集，否则 `409 qj_not_configured`。
 - 已有非终态追踪行（`creating` / `rating`）时返回 `409 launch_in_progress`，不会重复建轮次。
-- `batch = 该实验历史最大 batch + 1`。每个变体建一个 QJ 轮次，名称形如 `<实验名> · <variant_key> · batch <n>`；随后依次导入共享查询集、导入该变体结果集、启动轮次。
-- **单个变体失败不会中止整批**：该变体的追踪行标记为 `failed` 并记录错误摘要，其余变体继续。QJ 导入返回的 `skipped` / `queries_unmatched` / `queries_invalid` 非零会视为该变体失败并把计数写进摘要，避免静默跑出残缺轮次。
+- `batch = 该实验历史最大 batch + 1`。共享查询集在循环前导入一次，随后每个变体建一个 QJ 轮次（名称形如 `<实验名> · <variant_key> · batch <n>`）、导入该变体的结果集并启动轮次。
+- **共享查询集每次发起只导入一次**（建任何轮次之前）。只有导入数为 0 且无重复命中（`imported=0` 且 `duplicates=0`），或 `skipped` / `invalid` 非零时才视为失败，返回 `502 qj_error`，不会留下半截批次；QJ 对库内已有内容去重，重复发起返回 `{imported:0, duplicates:N}` 属正常。
+- **单个变体失败不会中止整批**：该变体的追踪行标记为 `failed` 并记录错误摘要，其余变体继续。结果集导入返回的 `pairs_created=0`、`queries_unmatched` 非零或 `invalid_rows`（兼容旧键 `queries_invalid` / `invalid`）非零会视为该变体失败并把计数写进摘要，避免静默跑出残缺轮次。
 - 在建任何追踪行之前失败（例如 QJ 没有可用项目或 enabled LLM config）返回 `502 qj_error`，不会留下半截批次。
 - QueryJudge 没有删除轮次的 API，因此 TrafficLab 只标记不删除：失败的远端轮次会留在 QJ，重新发起会产生新的 batch。
 
@@ -704,6 +706,7 @@ TrafficLab 不在请求线程里等待评分，而是由 Cron `23,53 * * * *` �
 - 轮次被删除（404）→ 追踪行标记 `failed`，不会楔死后续发起。
 - 网络错误或返回非法 JSON → 追踪行保持原状态，错误摘要写入 `error`（连续失败会保留上一次摘要），下个周期重试；连续 3 次网络错误视为 QJ 整体不可达，中止本轮剩余轮询。
 - `creating` 超过 15 分钟仍没有 `qjRoundId` 的孤儿行标记 `failed`。
+- **凭据与停用语义**：解析 token 失败（例如轮换 `CREDENTIAL_KEY` 后旧密文无法解密）不会把追踪行判死——行保持非终态并写入 `sync_error` 摘要，密钥恢复后下一轮自动续跑（`launch_in_progress` 守卫在此期间保持拦截是预期的 fail-safe）。用户主动停用 QJ（实验的 `linkId` 置空）则把在途行标记 `failed`，作为明确的终态意图。
 
 `report.get` 会附带 `qj` 区块（未启用或没有联动行时为 `null`），只展示**最新 batch**：
 

@@ -163,9 +163,13 @@ function launch(cookie: string, experimentId: string): Promise<Response> {
 
 interface QjStubOptions {
   queriesBody?: unknown;
+  /** Sequenced queries-import responses; falls back to `queriesBody`. */
+  queriesBodies?: unknown[];
   roundStatusByVariant?: Record<string, number>;
   resultsStatusByVariant?: Record<string, number>;
   resultsBodyByVariant?: Record<string, unknown>;
+  /** Runs during project discovery, after the launch's active-row guard. */
+  onProjects?: () => Promise<void> | void;
 }
 
 /**
@@ -173,12 +177,14 @@ interface QjStubOptions {
  * create-round → import-queries → import-results → start sequence per variant.
  */
 function stubQj(options: QjStubOptions = {}) {
+  let queriesImportCount = 0;
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = new URL(String(input));
       const method = init?.method ?? "GET";
 
       if (method === "GET" && url.pathname === "/api/projects") {
+        await options.onProjects?.();
         return jsonResponse({ projects: [{ id: "proj-1", name: "Demo" }] });
       }
 
@@ -212,8 +218,11 @@ function stubQj(options: QjStubOptions = {}) {
         method === "POST" &&
         /^\/api\/projects\/[^/]+\/queries\/import$/.test(url.pathname)
       ) {
+        const queued = options.queriesBodies?.[queriesImportCount];
+        queriesImportCount += 1;
         return jsonResponse(
-          options.queriesBody ?? { imported: 1, duplicates: 0, skipped: 0 },
+          queued ??
+            options.queriesBody ?? { imported: 1, duplicates: 0, skipped: 0 },
         );
       }
 
@@ -349,13 +358,11 @@ describe("link.qjLaunch", () => {
       },
     ]);
 
-    // The shared queries CSV is imported once per round, and each variant
-    // imports its own results CSV.
+    // The shared queries CSV is a project-level library import, so it is sent
+    // once per launch; each variant imports its own results CSV.
     const queryImports = calls.filter((call) => call.path.endsWith("/queries/import"));
-    expect(queryImports).toHaveLength(2);
-    for (const call of queryImports) {
-      expect(call.body).toEqual({ format: "csv", content: QUERIES_CSV });
-    }
+    expect(queryImports).toHaveLength(1);
+    expect(queryImports[0]!.body).toEqual({ format: "csv", content: QUERIES_CSV });
 
     const resultsImports = calls.filter((call) => call.path.endsWith("/import-results"));
     expect(resultsImports.map((call) => call.path)).toEqual([
@@ -500,6 +507,110 @@ describe("link.qjLaunch", () => {
       .from(qjRounds)
       .where(eq(qjRounds.experimentId, experimentId));
     expect(rows.filter((row) => row.batch === 2)).toHaveLength(2);
+  });
+
+  it("treats a dedupe-only queries import (imported 0, duplicates N) as success on a later batch", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+    await makeQjLink(cookie, "qj_live_secret");
+    await configureQj(cookie, experimentId);
+    await setStatus(experimentId, "running");
+
+    // Batch 1 imports fresh rows; batch 2 replays the real QJ response for
+    // identical content: zero new rows, all deduped against the shared library.
+    const fetchMock = stubQj({
+      queriesBodies: [
+        { imported: 2, duplicates: 0, skipped: 0 },
+        { imported: 0, duplicates: 2, skipped: 0 },
+      ],
+    });
+    expect((await launch(cookie, experimentId)).status).toBe(200);
+    await db
+      .update(qjRounds)
+      .set({ status: "done" })
+      .where(eq(qjRounds.experimentId, experimentId));
+
+    const second = await launch(cookie, experimentId);
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({
+      batch: 2,
+      rounds: [
+        { variant_key: "control", round_id: "round-control", status: "rating" },
+        {
+          variant_key: "treatment",
+          round_id: "round-treatment",
+          status: "rating",
+        },
+      ],
+    });
+
+    const rows = await db
+      .select()
+      .from(qjRounds)
+      .where(eq(qjRounds.experimentId, experimentId));
+    for (const row of rows.filter((candidate) => candidate.batch === 2)) {
+      expect(row.status).toBe("rating");
+      expect(row.error).toBeNull();
+    }
+
+    // One shared import per launch, not one per variant.
+    const queryImports = recordedCalls(fetchMock).filter((call) =>
+      call.path.endsWith("/queries/import"),
+    );
+    expect(queryImports).toHaveLength(2);
+  });
+
+  it("surfaces invalid_rows from the results import in the failed variant summary", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+    await makeQjLink(cookie, "qj_live_secret");
+    await configureQj(cookie, experimentId);
+    await setStatus(experimentId, "running");
+
+    stubQj({
+      resultsBodyByVariant: {
+        control: { pairs_created: 3, queries_unmatched: 0, invalid_rows: 1 },
+      },
+    });
+    const res = await launch(cookie, experimentId);
+    expect(res.status).toBe(200);
+
+    const rows = await db
+      .select()
+      .from(qjRounds)
+      .where(eq(qjRounds.experimentId, experimentId));
+    const byKey = new Map(rows.map((row) => [row.variantKey, row]));
+    expect(byKey.get("control")?.status).toBe("failed");
+    expect(byKey.get("control")?.error).toContain("invalid_rows=1");
+    expect(byKey.get("treatment")?.status).toBe("rating");
+  });
+
+  it("maps a concurrent double-launch unique race to 409 launch_in_progress", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+    await makeQjLink(cookie, "qj_live_secret");
+    await configureQj(cookie, experimentId);
+    await setStatus(experimentId, "running");
+
+    // Simulate the other racer winning after our active-row guard read: insert
+    // a matching (experiment, variant, batch) row during project discovery, so
+    // our own insert hits the unique index.
+    stubQj({
+      onProjects: async () => {
+        await db.insert(qjRounds).values({
+          id: crypto.randomUUID(),
+          experimentId,
+          variantKey: "control",
+          batch: 1,
+          qjRoundId: "round-racer",
+          status: "rating",
+        });
+      },
+    });
+
+    const res = await launch(cookie, experimentId);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "launch_in_progress" });
   });
 
   it("rejects launches for experiments that are not running or paused", async () => {

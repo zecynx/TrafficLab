@@ -256,6 +256,37 @@ function isMissingCredentialKey(error: unknown): boolean {
   );
 }
 
+/** Collect messages from an error and its nested causes (D1 wraps errors). */
+function errorMessages(error: unknown): string {
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof Error) {
+      messages.push(current.message);
+      current = (current as { cause?: unknown }).cause;
+    } else if (typeof current === "object") {
+      const record = current as { message?: unknown; cause?: unknown };
+      if (typeof record.message === "string") messages.push(record.message);
+      current = record.cause;
+    } else {
+      messages.push(String(current));
+      break;
+    }
+  }
+  return messages.join(" | ");
+}
+
+/** True when the error (or a nested cause) is a D1 UNIQUE violation for `target`. */
+function isUniqueViolation(error: unknown, target: string): boolean {
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`UNIQUE constraint failed:\\s*${escaped}`, "i").test(
+    errorMessages(error),
+  );
+}
+
 /** Discovery failures happen before tracking rows exist; surface a 502. */
 function qjError(message: string): never {
   throw new ActionError(502, "qj_error", [
@@ -418,6 +449,12 @@ export const qjLaunch = defineAction<
       });
       return { batch, rounds };
     } catch (error) {
+      if (isUniqueViolation(error, "qj_rounds.experiment_id")) {
+        // Two launches raced past the active-row check. The unique
+        // (experiment, variant, batch) index picks one winner; the loser is
+        // still a launch collision, not an internal server error.
+        throw new ActionError(409, "launch_in_progress");
+      }
       if (error instanceof QjLaunchSetupError) {
         qjError(error.summary);
       }

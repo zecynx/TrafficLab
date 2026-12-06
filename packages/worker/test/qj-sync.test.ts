@@ -260,6 +260,37 @@ describe("qj sync", () => {
     expect(second?.error).toContain("previous");
   });
 
+  it("keeps a round non-terminal with a retry summary when the token cannot be decrypted after key rotation", async () => {
+    await seedRounds([{ qjRoundId: "round-rotated" }]);
+    // The stored ciphertext was written with the original key; rotating the
+    // secret makes decryption fail for every in-flight round.
+    testEnv.CREDENTIAL_KEY = "22".repeat(32);
+
+    // No QJ request can be made without a token.
+    stubQj({});
+
+    await handleQjSync(testEnv);
+
+    const row = await rowByRoundId("round-rotated");
+    expect(row?.status).toBe("rating");
+    expect(row?.error).toContain("token could not be resolved");
+    expect(row?.error).not.toContain(QJ_TOKEN);
+  });
+
+  it("marks in-flight rows failed when the user disables QueryJudge (linkId null)", async () => {
+    await seedRounds([{ qjRoundId: "round-disabled" }]);
+    // Disabling QJ releases the experiment's link binding.
+    await db.update(experimentLinks).set({ linkId: null });
+
+    stubQj({});
+
+    await handleQjSync(testEnv);
+
+    const row = await rowByRoundId("round-disabled");
+    expect(row?.status).toBe("failed");
+    expect(row?.error).toContain("link is not configured");
+  });
+
   it("tracks rows from different batches independently", async () => {
     await seedRounds([
       { qjRoundId: "round-batch-1", batch: 1 },

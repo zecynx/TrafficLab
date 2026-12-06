@@ -19,7 +19,7 @@ export interface QjLaunchInput {
   endpoint: string;
   /** Plaintext token resolved in memory by the caller; never persisted here. */
   token: string;
-  /** Shared queries CSV imported into every variant's round. */
+  /** Shared queries CSV imported once into the project query library. */
   queriesCsv: string;
   variants: QjLaunchVariant[];
   /** Precomputed launch batch (max prior batch + 1). */
@@ -35,8 +35,9 @@ export interface QjLaunchRoundResult {
 
 /**
  * A launch failed before any per-variant work could start (project/config
- * discovery). Per-variant failures never throw; they are recorded as failed
- * tracking rows so one bad variant cannot abort the rest of the batch.
+ * discovery or the shared queries import). Per-variant failures never throw;
+ * they are recorded as failed tracking rows so one bad variant cannot abort the
+ * rest of the batch.
  */
 export class QjLaunchSetupError extends Error {
   constructor(public readonly summary: string) {
@@ -110,9 +111,12 @@ function shown(value: number | null): string {
 }
 
 /**
- * Query import returns `{imported, duplicates, skipped}` (spike A). Surfacing
- * skipped/invalid rows is required: silently launching a round with missing
- * queries would produce metrics for a dataset the user did not intend.
+ * Query import returns `{imported, duplicates, skipped}` (spike A). It is a
+ * project-level library import, so QJ dedupes against existing rows: importing
+ * identical content again legitimately returns `{imported: 0, duplicates: N}`.
+ * Only a zero import with no dedupe hits is data loss. Skipped/invalid rows are
+ * still fatal: silently launching a round with missing queries would produce
+ * metrics for a dataset the user did not intend.
  */
 function assertQueriesImport(response: unknown): void {
   const record = asRecord(response);
@@ -123,7 +127,7 @@ function assertQueriesImport(response: unknown): void {
     countOf(record, "invalid") ?? countOf(record, "queries_invalid");
 
   const hasProblem =
-    (imported !== null && imported === 0) ||
+    (imported !== null && imported === 0 && (duplicates ?? 0) === 0) ||
     (skipped !== null && skipped > 0) ||
     (invalid !== null && invalid > 0);
 
@@ -141,9 +145,11 @@ function assertQueriesImport(response: unknown): void {
 }
 
 /**
- * Results import returns `{pairs_created, queries_unmatched, reuse}` (spike A).
- * Unmatched/invalid rows are fatal for this variant so the review surface sees
- * the exact counts instead of a silently partial round.
+ * Results import returns `{pairs_created, queries_unmatched, invalid_rows,
+ * reuse}` (spike A). Unmatched/invalid rows are fatal for this variant so the
+ * review surface sees the exact counts instead of a silently partial round.
+ * QJ reports invalid rows as `invalid_rows`; the older key names are kept as
+ * fallbacks.
  */
 function assertResultsImport(response: unknown): void {
   const record = asRecord(response);
@@ -151,7 +157,9 @@ function assertResultsImport(response: unknown): void {
   const unmatched =
     countOf(record, "queries_unmatched") ?? countOf(record, "unmatched");
   const invalid =
-    countOf(record, "queries_invalid") ?? countOf(record, "invalid");
+    countOf(record, "invalid_rows") ??
+    countOf(record, "queries_invalid") ??
+    countOf(record, "invalid");
 
   const hasProblem =
     (pairsCreated !== null && pairsCreated === 0) ||
@@ -164,7 +172,7 @@ function assertResultsImport(response: unknown): void {
         [
           `pairs_created=${shown(pairsCreated)}`,
           `queries_unmatched=${shown(unmatched)}`,
-          ...(invalid === null ? [] : [`queries_invalid=${invalid}`]),
+          ...(invalid === null ? [] : [`invalid_rows=${invalid}`]),
         ].join(", "),
     );
   }
@@ -181,11 +189,13 @@ function summarizeError(error: unknown): string {
 }
 
 /**
- * Drive one QueryJudge round for one variant: create → import shared queries →
- * import the variant's results → start. The tracking row is inserted as
- * `creating` before the first network call so a crash/failure cannot leave an
- * untracked round; failures are recorded on that row and never thrown (the
- * caller continues with the remaining variants).
+ * Drive one QueryJudge round for one variant: create → import the variant's
+ * results → start. The shared queries CSV is imported once per launch by
+ * `launchQjRounds` (QJ's query import is project-level and dedupes against the
+ * library). The tracking row is inserted as `creating` before the first
+ * network call so a crash/failure cannot leave an untracked round; failures are
+ * recorded on that row and never thrown (the caller continues with the
+ * remaining variants).
  */
 async function launchVariant(
   client: ReturnType<typeof qjClient>,
@@ -226,12 +236,6 @@ async function launchVariant(
       .set({ qjRoundId: roundId })
       .where(eq(qjRounds.id, rowId));
 
-    const queriesImport = await client.post(
-      `/api/projects/${encodeURIComponent(projectId)}/queries/import`,
-      { format: "csv", content: input.queriesCsv },
-    );
-    assertQueriesImport(queriesImport);
-
     const resultsImport = await client.post(
       `/api/rounds/${encodeURIComponent(roundId)}/import-results`,
       { format: "csv", content: variant.resultsCsv },
@@ -259,15 +263,30 @@ async function launchVariant(
 /**
  * Launch one QueryJudge round per variant for the given batch.
  *
- * Throws `QjLaunchSetupError`/`QjClientError` only when project/config
- * discovery fails (before any tracking row exists). Per-variant failures are
- * isolated as described above.
+ * The shared queries CSV is imported once up front: QJ's query import is
+ * project-level and dedupes against the library, so importing it inside the
+ * per-variant loop would make variants 2..n (and every later batch) fail with
+ * a duplicate-only response. A failed import aborts the launch before any
+ * tracking row exists.
+ *
+ * Throws `QjLaunchSetupError`/`QjClientError` only when setup fails (before any
+ * tracking row exists). Per-variant failures are isolated as described above.
  */
 export async function launchQjRounds(
   input: QjLaunchInput,
 ): Promise<QjLaunchRoundResult[]> {
   const client = qjClient(input.endpoint, input.token);
   const { projectId, llmConfigIds } = await discoverRoundSetup(client);
+
+  const queriesImport = await client.post(
+    `/api/projects/${encodeURIComponent(projectId)}/queries/import`,
+    { format: "csv", content: input.queriesCsv },
+  );
+  try {
+    assertQueriesImport(queriesImport);
+  } catch (error) {
+    throw new QjLaunchSetupError(summarizeError(error));
+  }
 
   const results: QjLaunchRoundResult[] = [];
   for (const variant of input.variants) {

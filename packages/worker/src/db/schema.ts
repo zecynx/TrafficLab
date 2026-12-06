@@ -283,9 +283,11 @@ export const eventWebhooks = sqliteTable("event_webhooks", {
 });
 
 /**
- * Computed report snapshot per experiment. `payload` holds the full report
- * response body as JSON; `alerts` holds the compact list-marker subset so the
- * experiments list can show warning badges without parsing a full report.
+ * Computed report snapshot per experiment. `payload` holds the stored
+ * `ReportPayload` (stats/summary only); the live `qj`/`sb` sister blocks are
+ * assembled in `report.get` and never snapshotted. `alerts` holds the compact
+ * list-marker subset so the experiments list can show warning badges without
+ * parsing a full report.
  */
 export const reportSnapshots = sqliteTable(
   "report_snapshots",
