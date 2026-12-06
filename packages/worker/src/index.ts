@@ -8,12 +8,14 @@ import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
 import { eventRoutes } from "./routes/events";
 import { handleScheduledCleanup } from "./cron/cleanup";
+import { handleQjSync } from "./cron/qj-sync";
 import { handleScheduledReportRefresh } from "./cron/report-refresh";
 import { handleEventIngestBatch } from "./queues/event-ingest";
 
 /** Keep in sync with [[triggers]] crons in wrangler.toml. */
 export const CLEANUP_CRON = "37 3 * * *";
 export const REPORT_REFRESH_CRON = "13,43 * * * *";
+export const QJ_SYNC_CRON = "23,53 * * * *";
 
 const app = new Hono<AppEnv>();
 
@@ -81,8 +83,16 @@ export default {
       ctx.waitUntil(handleScheduledCleanup(env));
       return;
     }
+    if (controller.cron === QJ_SYNC_CRON) {
+      ctx.waitUntil(handleQjSync(env));
+      return;
+    }
     ctx.waitUntil(
-      Promise.all([handleScheduledCleanup(env), handleScheduledReportRefresh(env)]),
+      Promise.all([
+        handleScheduledCleanup(env),
+        handleScheduledReportRefresh(env),
+        handleQjSync(env),
+      ]),
     );
   },
 } satisfies ExportedHandler<Env>;
