@@ -37,7 +37,7 @@ import {
   testLink,
   updateLink,
 } from "./link";
-import { configureQj, configureSb, qjLaunch } from "./experiment-link";
+import { configureQj, configureSb, qjFail, qjLaunch } from "./experiment-link";
 import {
   attachMetric,
   createMetric,
@@ -88,6 +88,7 @@ registerAction(testLink);
 registerAction(configureQj);
 registerAction(configureSb);
 registerAction(qjLaunch);
+registerAction(qjFail);
 
 registerAction(createMetric);
 registerAction(listMetrics);

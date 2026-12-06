@@ -18,6 +18,14 @@ const eventIngestPermission: Permission = {
 /** Maximum events accepted in one ingest request. */
 export const MAX_EVENTS_PER_REQUEST = 500;
 
+/**
+ * Cloudflare Queues rejects a message body over 128 KiB. The producer
+ * estimates the exact wire size (JSON serialized UTF-8 bytes) before sending
+ * so an oversized batch is reported as invalid rows instead of failing the
+ * whole request.
+ */
+export const MAX_QUEUE_MESSAGE_BYTES = 128 * 1024;
+
 /** Only the first few invalid rows are echoed back to keep responses small. */
 const MAX_INVALID_SAMPLES = 3;
 
@@ -206,36 +214,50 @@ export const ingestEvents = defineAction<IngestInput, EventIngestResult>({
           ),
     );
 
-    const events: EventInput[] = [];
-    const invalidSamples: InvalidEventSample[] = [];
-    let invalid = 0;
-
-    const reject = (index: number, reason: string): void => {
-      invalid += 1;
-      if (invalidSamples.length < MAX_INVALID_SAMPLES) {
-        invalidSamples.push({ index, reason });
-      }
-    };
+    const validEntries: Array<{ index: number; event: EventInput }> = [];
+    const rejected: InvalidEventSample[] = [];
 
     for (const { index, result } of validated) {
       if (!result.ok) {
-        reject(index, result.reason);
+        rejected.push({ index, reason: result.reason });
         continue;
       }
       if (!knownExperimentIds.has(result.event.experiment_id)) {
-        reject(index, "unknown_experiment");
+        rejected.push({ index, reason: "unknown_experiment" });
         continue;
       }
-      events.push(result.event);
+      validEntries.push({ index, event: result.event });
     }
 
     // One message per request, carrying every valid row. A fully invalid batch
     // has nothing to aggregate, so it never touches the queue.
-    if (events.length > 0) {
-      await ctx.eventsQueue.send({ events } satisfies EventIngestMessage);
+    let accepted = 0;
+    if (validEntries.length > 0) {
+      const message = {
+        events: validEntries.map((entry) => entry.event),
+      } satisfies EventIngestMessage;
+      const bytes = new TextEncoder().encode(JSON.stringify(message)).byteLength;
+
+      if (bytes > MAX_QUEUE_MESSAGE_BYTES) {
+        // The queue would reject the whole message, so keep the request
+        // row-level tolerant: every row it carried is counted invalid and the
+        // message is never delivered.
+        for (const entry of validEntries) {
+          rejected.push({ index: entry.index, reason: "message_too_large" });
+        }
+      } else {
+        await ctx.eventsQueue.send(message);
+        accepted = validEntries.length;
+      }
     }
 
-    return { accepted: events.length, invalid, invalid_samples: invalidSamples };
+    rejected.sort((a, b) => a.index - b.index);
+
+    return {
+      accepted,
+      invalid: rejected.length,
+      invalid_samples: rejected.slice(0, MAX_INVALID_SAMPLES),
+    };
   },
 });
 

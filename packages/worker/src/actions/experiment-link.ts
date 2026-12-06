@@ -1,4 +1,5 @@
 import { and, eq, inArray, max, notInArray } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import { CredentialKeyMissingError } from "../crypto/credential";
 import type { DrizzleDb } from "../db/client";
@@ -184,56 +185,67 @@ export const configureQj = defineAction<
     const queriesCsv =
       input.queries_csv ?? existing?.qjQueriesCsv ?? null;
 
-    await ctx.db
-      .insert(experimentLinks)
-      .values({
-        experimentId: experiment.id,
-        linkId,
-        qjEnabled: input.enabled,
-        qjQueriesCsv: queriesCsv,
-      })
-      .onConflictDoUpdate({
-        target: experimentLinks.experimentId,
-        set: {
+    // The link row and all variant rows commit as one D1 batch: a failure
+    // anywhere leaves the previous configuration fully intact instead of a
+    // half-written mix of old and new CSVs.
+    const writes: BatchItem<"sqlite">[] = [
+      ctx.db
+        .insert(experimentLinks)
+        .values({
+          experimentId: experiment.id,
           linkId,
           qjEnabled: input.enabled,
           qjQueriesCsv: queriesCsv,
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: experimentLinks.experimentId,
+          set: {
+            linkId,
+            qjEnabled: input.enabled,
+            qjQueriesCsv: queriesCsv,
+          },
+        }),
+    ];
 
     if (input.variant_data !== undefined) {
       const keys = input.variant_data.map((row) => row.variant_key);
       // Replace the variant set so a removed/renamed variant cannot leave stale
       // rows behind.
-      if (keys.length === 0) {
-        await ctx.db
-          .delete(variantQjData)
-          .where(eq(variantQjData.experimentId, experiment.id));
-      } else {
-        await ctx.db
-          .delete(variantQjData)
-          .where(
-            and(
-              eq(variantQjData.experimentId, experiment.id),
-              notInArray(variantQjData.variantKey, keys),
-            ),
-          );
-      }
+      writes.push(
+        keys.length === 0
+          ? ctx.db
+              .delete(variantQjData)
+              .where(eq(variantQjData.experimentId, experiment.id))
+          : ctx.db
+              .delete(variantQjData)
+              .where(
+                and(
+                  eq(variantQjData.experimentId, experiment.id),
+                  notInArray(variantQjData.variantKey, keys),
+                ),
+              ),
+      );
 
       for (const row of input.variant_data) {
-        await ctx.db
-          .insert(variantQjData)
-          .values({
-            experimentId: experiment.id,
-            variantKey: row.variant_key,
-            resultsCsv: row.results_csv,
-          })
-          .onConflictDoUpdate({
-            target: [variantQjData.experimentId, variantQjData.variantKey],
-            set: { resultsCsv: row.results_csv },
-          });
+        writes.push(
+          ctx.db
+            .insert(variantQjData)
+            .values({
+              experimentId: experiment.id,
+              variantKey: row.variant_key,
+              resultsCsv: row.results_csv,
+            })
+            .onConflictDoUpdate({
+              target: [variantQjData.experimentId, variantQjData.variantKey],
+              set: { resultsCsv: row.results_csv },
+            }),
+        );
       }
     }
+
+    await ctx.db.batch(
+      writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
+    );
 
     return { ok: true };
   },
@@ -463,6 +475,52 @@ export const qjLaunch = defineAction<
       }
       throw error;
     }
+  },
+});
+
+const qjFailInputSchema = z.object({
+  experiment_id: z.string().min(1),
+});
+
+export interface QjFailOutput {
+  failed: number;
+}
+
+/**
+ * Escape hatch for a wedged QueryJudge launch: QJ being down or its credential
+ * being lost leaves tracking rows non-terminal, which blocks every future
+ * launch. Force-failing them restores the launch guard without touching rows
+ * that already completed.
+ */
+export const qjFail = defineAction<
+  z.infer<typeof qjFailInputSchema>,
+  QjFailOutput
+>({
+  name: "link.qjFail",
+  description:
+    "Force-fail every non-terminal (creating/rating) QueryJudge tracking row for an experiment. Terminal (done/failed) rows are untouched; a repeat call is a no-op and returns failed: 0.",
+  input: qjFailInputSchema,
+  permission: experimentLinkWritePermission,
+  trustDefault: "confirm",
+  // Rows carry QJ ids/metrics; the audit row only records the action.
+  audit: { entity: "qj_round", mode: "summary" },
+  handler: async (ctx, input) => {
+    const experiment = await loadExperiment(ctx, input.experiment_id);
+
+    // The predicate pins the non-terminal statuses, so a concurrent sync that
+    // already completed a row cannot be overwritten back to failed.
+    const failed = await ctx.db
+      .update(qjRounds)
+      .set({ status: "failed", error: "operator_force_fail" })
+      .where(
+        and(
+          eq(qjRounds.experimentId, experiment.id),
+          inArray(qjRounds.status, [...QJ_ACTIVE_ROUND_STATUSES]),
+        ),
+      )
+      .returning({ id: qjRounds.id });
+
+    return { failed: failed.length };
   },
 });
 
