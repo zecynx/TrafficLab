@@ -11,6 +11,9 @@ import {
 import { createDb } from "../src/db/client";
 import {
   auditLogs,
+  experimentLinks,
+  experiments,
+  layers,
   linkConfigs,
   memberships,
   setupState,
@@ -131,6 +134,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await db.delete(auditLogs);
+  await db.delete(experimentLinks);
+  await db.delete(experiments);
+  await db.delete(layers);
   await db.delete(linkConfigs);
   await db.delete(memberships);
   await db.delete(users);
@@ -333,29 +339,44 @@ describe("link.update", () => {
 describe("link.delete", () => {
   it("deletes an unreferenced link but refuses one referenced by an experiment link config", async () => {
     const cookie = await register();
+    const { tenantId, userId } = await tenantAndUser();
     const { id } = (await (await createLink(cookie, QJ_LINK)).json()) as {
       id: string;
     };
 
-    // Task 3 introduces the experiment-links table. No such reference exists in
-    // this task's schema, so simulate the future guard contract here: a
-    // `link_id` column in `experiment_links` blocks deletion.
-    await env.DB.prepare(
-      "CREATE TABLE experiment_links (experiment_id TEXT PRIMARY KEY, link_id TEXT NOT NULL)",
-    ).run();
-    try {
-      await env.DB.prepare(
-        "INSERT INTO experiment_links (experiment_id, link_id) VALUES (?, ?)",
-      )
-        .bind("exp-1", id)
-        .run();
+    // Exercise the guard against the real `experiment_links` table added by the
+    // M5 experiment-link migration (row key + `link_id` reference column).
+    const layerId = crypto.randomUUID();
+    await db.insert(layers).values({
+      id: layerId,
+      tenantId,
+      name: "guard-layer",
+      salt: "0123456789abcdef",
+    });
+    const experimentId = crypto.randomUUID();
+    await db.insert(experiments).values({
+      id: experimentId,
+      tenantId,
+      layerId,
+      name: "Guard experiment",
+      rangeStart: 0,
+      rangeEnd: 2000,
+      createdBy: userId,
+    });
+    await db.insert(experimentLinks).values({
+      experimentId,
+      linkId: id,
+      qjEnabled: true,
+      qjQueriesCsv: "text\nquery\n",
+    });
 
-      const blocked = await deleteLink(cookie, id);
-      expect(blocked.status).toBe(409);
-      expect(await blocked.json()).toEqual({ error: "link_in_use" });
-    } finally {
-      await env.DB.prepare("DROP TABLE IF EXISTS experiment_links").run();
-    }
+    const blocked = await deleteLink(cookie, id);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ error: "link_in_use" });
+
+    await db
+      .delete(experimentLinks)
+      .where(eq(experimentLinks.experimentId, experimentId));
 
     const deleted = await deleteLink(cookie, id);
     expect(deleted.status).toBe(200);
@@ -497,6 +518,7 @@ describe("link tenant scoping and permissions", () => {
 describe("resolveLinkToken", () => {
   it("decrypts in memory, returns null without a token, and fails closed without a key", async () => {
     const cookie = await register();
+    const { tenantId } = await tenantAndUser();
     const { id: withToken } = (
       await (await createLink(cookie, { ...QJ_LINK, token: TOKEN })).json()
     ) as { id: string };
@@ -505,6 +527,10 @@ describe("resolveLinkToken", () => {
     };
 
     expect(await resolveLinkToken(db, withToken)).toBe(TOKEN);
+    expect(await resolveLinkToken(db, withToken, tenantId)).toBe(TOKEN);
+    // A caller that supplies the wrong tenant gets nothing rather than another
+    // tenant's plaintext.
+    expect(await resolveLinkToken(db, withToken, crypto.randomUUID())).toBeNull();
     expect(await resolveLinkToken(db, withoutToken)).toBeNull();
     expect(await resolveLinkToken(db, crypto.randomUUID())).toBeNull();
 

@@ -346,3 +346,39 @@ export const linkConfigs = sqliteTable("link_configs", {
   tokenCiphertext: text("token_ciphertext"),
   createdAt: createdAt(),
 });
+
+/**
+ * Per-experiment sister-project configuration. At most one row per experiment;
+ * `linkId` binds the QueryJudge link used for launches (null while disabled or
+ * before a QueryJudge link is registered) and is what makes `link.delete`'s
+ * `link_in_use` guard see the reference. CSVs are stored verbatim.
+ */
+export const experimentLinks = sqliteTable(
+  "experiment_links",
+  {
+    experimentId: text("experiment_id")
+      .primaryKey()
+      .references(() => experiments.id, { onDelete: "cascade" }),
+    linkId: text("link_id").references(() => linkConfigs.id),
+    qjEnabled: integer("qj_enabled", { mode: "boolean" }).notNull().default(false),
+    qjQueriesCsv: text("qj_queries_csv"),
+    sbEnabled: integer("sb_enabled", { mode: "boolean" }).notNull().default(false),
+  },
+  (t) => [index("experiment_links_link_id_idx").on(t.linkId)],
+);
+
+/**
+ * QueryJudge result CSV for one variant. The shared queries CSV lives on the
+ * experiment link row; each variant supplies its own ranked-products results.
+ */
+export const variantQjData = sqliteTable(
+  "variant_qj_data",
+  {
+    experimentId: text("experiment_id")
+      .notNull()
+      .references(() => experiments.id, { onDelete: "cascade" }),
+    variantKey: text("variant_key").notNull(),
+    resultsCsv: text("results_csv").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.experimentId, t.variantKey] })],
+);

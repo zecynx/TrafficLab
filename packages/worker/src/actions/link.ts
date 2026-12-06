@@ -441,18 +441,26 @@ export const testLink = defineAction<{ id: string }, LinkTestResult>({
 /**
  * Internal interface for Tasks 3+: resolve a link's token in memory for one
  * outbound request. Returns `null` when the link has no token; throws
- * `CredentialKeyMissingError` when the key is absent. Callers must authorize
- * the link/tenant themselves (this lookup is intentionally unscoped).
- * Plaintext must never be persisted or logged.
+ * `CredentialKeyMissingError` when the key is absent.
+ *
+ * The lookup is unscoped by default for compatibility, so callers that pass
+ * only a link id must authorize the link/tenant themselves. New callers should
+ * pass `tenantId` so a cross-tenant id resolves to `null` instead of another
+ * tenant's plaintext. Plaintext must never be persisted or logged.
  */
 export async function resolveLinkToken(
   db: DrizzleDb,
   linkId: string,
+  tenantId?: string,
 ): Promise<string | null> {
+  const scope =
+    tenantId === undefined
+      ? eq(linkConfigs.id, linkId)
+      : and(eq(linkConfigs.id, linkId), eq(linkConfigs.tenantId, tenantId));
   const [row] = await db
     .select({ tokenCiphertext: linkConfigs.tokenCiphertext })
     .from(linkConfigs)
-    .where(eq(linkConfigs.id, linkId))
+    .where(scope)
     .limit(1);
 
   if (row === undefined || row.tokenCiphertext === null) {
