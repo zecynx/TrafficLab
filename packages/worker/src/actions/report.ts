@@ -1,11 +1,17 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
+  experimentMetrics,
   experiments,
   trustPolicies,
   type TrustMode,
 } from "../db/schema";
-import { refreshReportSnapshot } from "../reports/compute";
+import {
+  computeReport,
+  refreshReportSnapshot,
+  ReportTargetNotFoundError,
+  type ReportPayload,
+} from "../reports/compute";
 import {
   ActionError,
   defineAction,
@@ -48,6 +54,12 @@ const trustReadPermission: Permission = {
   roles: ["tenant_admin", "experimenter", "viewer"],
 };
 
+/** A live report is readable by every authenticated tenant member. */
+const reportReadPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin", "experimenter", "viewer"],
+};
+
 const trustWritePermission: Permission = {
   kind: "role",
   roles: ["tenant_admin"],
@@ -55,6 +67,10 @@ const trustWritePermission: Permission = {
 
 const reportRefreshInputSchema = z.object({
   experiment_id: z.string().optional(),
+});
+
+const reportGetInputSchema = z.object({
+  experiment_id: z.string(),
 });
 
 const trustGetInputSchema = z.object({});
@@ -131,6 +147,61 @@ export const reportRefresh = defineAction<
       }
     }
     return { refreshed, failed };
+  },
+});
+
+/**
+ * Compute an experiment's full report live (never from a snapshot) so the
+ * answer always reflects the latest rollups. The experiment is resolved inside
+ * the caller's tenant first, so a cross-tenant id is indistinguishable from an
+ * unknown one (404). An experiment with no attached metrics has nothing to
+ * report on and is rejected as `400 no_metrics`.
+ */
+export const reportGet = defineAction<
+  z.infer<typeof reportGetInputSchema>,
+  ReportPayload
+>({
+  name: "report.get",
+  description:
+    "Compute and return an experiment's full live report: variant metrics, significance, SRM, guardrails, alerts, and suggested conclusion.",
+  input: reportGetInputSchema,
+  permission: reportReadPermission,
+  trustDefault: "auto",
+  audit: { entity: "report", mode: "summary" },
+  handler: async (ctx, input) => {
+    const [experiment] = await ctx.db
+      .select({ id: experiments.id })
+      .from(experiments)
+      .where(
+        and(
+          eq(experiments.id, input.experiment_id),
+          eq(experiments.tenantId, ctx.actor.tenantId),
+        ),
+      )
+      .limit(1);
+    if (experiment === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    const [attached] = await ctx.db
+      .select({ id: experimentMetrics.id })
+      .from(experimentMetrics)
+      .where(eq(experimentMetrics.experimentId, experiment.id))
+      .limit(1);
+    if (attached === undefined) {
+      throw new ActionError(400, "no_metrics");
+    }
+
+    try {
+      return await computeReport(ctx.db, experiment.id);
+    } catch (error) {
+      // The experiment can be deleted between the guard above and the compute;
+      // surface that race as the same 404 rather than an opaque 500.
+      if (error instanceof ReportTargetNotFoundError) {
+        throw new ActionError(404, "not_found");
+      }
+      throw error;
+    }
   },
 });
 

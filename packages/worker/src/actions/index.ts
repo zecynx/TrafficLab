@@ -44,7 +44,7 @@ import {
   ingestEvents,
   setWebhook,
 } from "./event";
-import { reportRefresh, trustGet, trustSet } from "./report";
+import { reportGet, reportRefresh, trustGet, trustSet } from "./report";
 
 registerAction(createToken);
 registerAction(listTokens);
@@ -88,5 +88,6 @@ registerAction(resetMemberPassword);
 registerAction(disableMember);
 
 registerAction(reportRefresh);
+registerAction(reportGet);
 registerAction(trustGet);
 registerAction(trustSet);
