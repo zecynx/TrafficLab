@@ -1108,25 +1108,63 @@ async function transitionExperiment(
     ? options.changeSummary(experiment.status, rule.to)
     : `status ${experiment.status} → ${rule.to}`;
 
-  await ctx.db.batch([
+  // Every write is conditional on the source status this edge was read from,
+  // so a competing transition that commits after the read above turns the
+  // whole batch into no-ops instead of both transitions landing. The version
+  // slot is part of the same predicate: two racing writers compute the same
+  // next version, and only the first may claim it. The row update runs first
+  // so the version insert can guard on the status it just committed.
+  const tenantId = ctx.actor.tenantId;
+  const versionGuard = sql`NOT EXISTS (
+    SELECT 1 FROM config_versions
+    WHERE experiment_id = ${experiment.id}
+      AND version = ${version}
+  )`;
+
+  const results = await ctx.db.batch([
     ctx.db
       .update(experiments)
       .set({ status: rule.to, decision })
       .where(
         and(
           eq(experiments.id, experiment.id),
-          eq(experiments.tenantId, ctx.actor.tenantId),
+          eq(experiments.tenantId, tenantId),
+          inArray(experiments.status, rule.from),
+          versionGuard,
         ),
       ),
-    ctx.db.insert(configVersions).values({
-      id: crypto.randomUUID(),
-      experimentId: experiment.id,
-      version,
-      changeSummary,
-      snapshot: buildSnapshot(updated, variantRows),
-      createdAt: new Date(),
-    }),
+    ctx.db.insert(configVersions).select(sql`
+      SELECT
+        ${crypto.randomUUID()}, ${experiment.id}, ${version},
+        ${changeSummary}, ${JSON.stringify(buildSnapshot(updated, variantRows))},
+        ${Math.floor(Date.now() / 1000)}
+      WHERE EXISTS (
+        SELECT 1 FROM experiments
+        WHERE id = ${experiment.id}
+          AND tenant_id = ${tenantId}
+          AND status = ${rule.to}
+      ) AND ${versionGuard}
+    `),
   ]);
+
+  if (results[0]!.meta.changes === 0) {
+    // Nothing was written. Distinguish "row vanished" (404) from "another
+    // transition won the race" (409) with a follow-up read.
+    const [current] = await ctx.db
+      .select({ status: experiments.status })
+      .from(experiments)
+      .where(
+        and(
+          eq(experiments.id, experiment.id),
+          eq(experiments.tenantId, tenantId),
+        ),
+      )
+      .limit(1);
+    if (current === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+    throw new ActionError(409, "invalid_status");
+  }
 
   return { id: experiment.id, status: rule.to, configVersion: version };
 }
