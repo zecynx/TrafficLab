@@ -249,6 +249,13 @@ export const rollups = sqliteTable(
     source: text("source").notNull(),
     numerator: real("numerator").notNull().default(0),
     denominator: real("denominator").notNull().default(0),
+    /**
+     * Sum of squared numeric values for `mean` metrics (x² accumulated
+     * alongside the numerator). Rate/count rows keep 0. Old rows predating
+     * this accumulator stay 0, which makes their mean significance
+     * untestable rather than fabricated.
+     */
+    sumSquares: real("sum_squares").notNull().default(0),
   },
   (t) => [
     unique("rollups_experiment_variant_metric_day_source_unique").on(

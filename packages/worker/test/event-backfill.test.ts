@@ -34,6 +34,7 @@ interface BackfillRow {
   day: string;
   numerator: number;
   denominator: number;
+  sum_squares?: number;
 }
 
 interface BackfillBody {
@@ -345,6 +346,74 @@ describe("event.backfill", () => {
       numerator: 7,
       denominator: 70,
     });
+  });
+
+  it("accepts sum_squares and overwrites it under batch semantics", async () => {
+    const { tenantId, actor } = await seedActor();
+    await seedExperiment(tenantId);
+    await seedMetric(tenantId);
+
+    await dispatchBackfill(actor, {
+      batch_id: BATCH_ID,
+      rows: [makeRow({ numerator: 60, denominator: 3, sum_squares: 1400 })],
+    });
+
+    let rows = await rollupRows(EXPERIMENT_ID, METRIC_ID, `backfill:${BATCH_ID}`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      numerator: 60,
+      denominator: 3,
+      sumSquares: 1400,
+    });
+
+    // Re-sending the same batch overwrites the accumulator, never adds to it.
+    await dispatchBackfill(actor, {
+      batch_id: BATCH_ID,
+      rows: [makeRow({ numerator: 6, denominator: 2, sum_squares: 20 })],
+    });
+
+    rows = await rollupRows(EXPERIMENT_ID, METRIC_ID, `backfill:${BATCH_ID}`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      numerator: 6,
+      denominator: 2,
+      sumSquares: 20,
+    });
+
+    // Omitted sum_squares defaults to 0 (an older caller cannot invent one).
+    await dispatchBackfill(actor, {
+      batch_id: "batch-omitted",
+      rows: [makeRow({ numerator: 3, denominator: 2 })],
+    });
+    const omitted = await rollupRows(
+      EXPERIMENT_ID,
+      METRIC_ID,
+      "backfill:batch-omitted",
+    );
+    expect(omitted[0]!.sumSquares).toBe(0);
+  });
+
+  it("rejects a non-finite sum_squares row without failing the batch", async () => {
+    const { tenantId, actor } = await seedActor();
+    await seedExperiment(tenantId);
+    await seedMetric(tenantId);
+
+    const out = (await dispatchBackfill(actor, {
+      batch_id: BATCH_ID,
+      rows: [
+        makeRow({ numerator: 1, denominator: 2, sum_squares: 5 }),
+        makeRow({
+          variant_key: "bad",
+          sum_squares: Number.POSITIVE_INFINITY,
+        }),
+      ],
+    })) as BackfillBody;
+
+    expect(out.written).toBe(1);
+    expect(out.invalid).toBe(1);
+    expect(out.invalid_samples).toEqual([
+      { index: 1, reason: "invalid_sum_squares" },
+    ]);
   });
 
   it("keeps different batch_ids independent (report layer sums across sources)", async () => {

@@ -26,6 +26,7 @@ interface RollupSeed {
   source: string;
   numerator: number;
   denominator: number;
+  sumSquares?: number;
   day?: string;
 }
 
@@ -103,6 +104,7 @@ async function addRollup(seed: RollupSeed): Promise<void> {
     source: seed.source,
     numerator: seed.numerator,
     denominator: seed.denominator,
+    sumSquares: seed.sumSquares ?? 0,
   });
 }
 
@@ -132,6 +134,7 @@ describe("loadVariantSums", () => {
       source: "ingest",
       numerator: 5,
       denominator: 10,
+      sumSquares: 30,
     });
     await addRollup({
       experimentId,
@@ -140,17 +143,19 @@ describe("loadVariantSums", () => {
       source: "backfill:batch-1",
       numerator: 7,
       denominator: 20,
+      sumSquares: 45,
     });
 
     const sums = await loadVariantSums(db, experimentId);
 
     // Review Focus #3: 5 (ingest) + 7 (backfill) = 12, with no dropped or
-    // double-counted source.
+    // double-counted source. The mean-metric accumulator sums the same way.
     expect(sums.size).toBe(1);
     expect(sums.get("control")?.size).toBe(1);
     expect(sums.get("control")?.get(metricId)).toEqual({
       numerator: 12,
       denominator: 30,
+      sumSquares: 75,
     });
 
     // Reading twice must be stable: the aggregation is read-only.
@@ -158,6 +163,7 @@ describe("loadVariantSums", () => {
     expect(again.get("control")?.get(metricId)).toEqual({
       numerator: 12,
       denominator: 30,
+      sumSquares: 75,
     });
   });
 
@@ -193,6 +199,7 @@ describe("loadVariantSums", () => {
       source: "ingest",
       numerator: 10,
       denominator: 2,
+      sumSquares: 52,
     });
     await addRollup({
       experimentId,
@@ -201,6 +208,7 @@ describe("loadVariantSums", () => {
       source: "ingest",
       numerator: 6,
       denominator: 2,
+      sumSquares: 20,
     });
     // A different experiment's rows must never leak into this experiment.
     const otherMetricId = await seedMetric(otherExperiment.tenantId, "rate");
@@ -219,18 +227,22 @@ describe("loadVariantSums", () => {
     expect(sums.get("control")?.get(rateMetricId)).toEqual({
       numerator: 3,
       denominator: 10,
+      sumSquares: 0,
     });
     expect(sums.get("treatment")?.get(rateMetricId)).toEqual({
       numerator: 8,
       denominator: 10,
+      sumSquares: 0,
     });
     expect(sums.get("control")?.get(meanMetricId)).toEqual({
       numerator: 10,
       denominator: 2,
+      sumSquares: 52,
     });
     expect(sums.get("treatment")?.get(meanMetricId)).toEqual({
       numerator: 6,
       denominator: 2,
+      sumSquares: 20,
     });
   });
 

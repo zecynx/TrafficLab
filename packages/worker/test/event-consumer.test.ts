@@ -354,6 +354,41 @@ describe("event-ingest queue consumer", () => {
     expect(rows[0]).toMatchObject({
       numerator: 60,
       denominator: 3,
+      // Hand-computed x² accumulator: 10² + 20² + 30² = 1400.
+      sumSquares: 1400,
+    });
+  });
+
+  it("accumulates sum_squares additively across deliveries", async () => {
+    const { tenantId, experimentId } = await seedExperiment();
+    const metricId = await attachMetric(tenantId, experimentId, {
+      eventName: "purchase",
+      aggregation: "mean",
+      valuePath: null,
+    });
+
+    await runConsumer([
+      {
+        events: [
+          makeEvent(experimentId, { event_id: "mean-1", props: { value: 10 } }),
+          makeEvent(experimentId, { event_id: "mean-2", props: { value: 20 } }),
+        ],
+      },
+    ]);
+    await runConsumer([
+      {
+        events: [
+          makeEvent(experimentId, { event_id: "mean-3", props: { value: 30 } }),
+        ],
+      },
+    ]);
+
+    const rows = await rollupRows(experimentId, metricId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      numerator: 60,
+      denominator: 3,
+      sumSquares: 1400,
     });
   });
 

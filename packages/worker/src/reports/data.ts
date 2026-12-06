@@ -5,9 +5,10 @@ import { rollups, type MetricAggregation } from "../db/schema";
 export interface VariantMetricSum {
   numerator: number;
   denominator: number;
+  sumSquares: number;
 }
 
-/** variantKey → metricId → accumulated numerator/denominator. */
+/** variantKey → metricId → accumulated numerator/denominator/sumSquares. */
 export type VariantSums = Map<string, Map<string, VariantMetricSum>>;
 
 /**
@@ -26,6 +27,7 @@ export async function loadVariantSums(
       metricId: rollups.metricId,
       numerator: sql<number>`sum(${rollups.numerator})`,
       denominator: sql<number>`sum(${rollups.denominator})`,
+      sumSquares: sql<number>`sum(${rollups.sumSquares})`,
     })
     .from(rollups)
     .where(eq(rollups.experimentId, experimentId))
@@ -41,6 +43,7 @@ export async function loadVariantSums(
     metrics.set(row.metricId, {
       numerator: Number(row.numerator ?? 0),
       denominator: Number(row.denominator ?? 0),
+      sumSquares: Number(row.sumSquares ?? 0),
     });
   }
   return sums;

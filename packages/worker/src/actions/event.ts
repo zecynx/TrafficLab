@@ -269,6 +269,12 @@ export interface BackfillRow {
   day: string;
   numerator: number;
   denominator: number;
+  /**
+   * Sum of squared values for a `mean` metric. Optional for compatibility with
+   * older callers; omitted means 0 (and therefore untestable mean significance
+   * rather than a fabricated variance).
+   */
+  sum_squares?: number;
 }
 
 export interface BackfillResult {
@@ -316,6 +322,7 @@ function validateBackfillRow(value: unknown): BackfillRowValidation {
     day,
     numerator,
     denominator,
+    sum_squares,
   } = value;
 
   if (!isNonEmptyString(experiment_id)) {
@@ -340,6 +347,12 @@ function validateBackfillRow(value: unknown): BackfillRowValidation {
   if (typeof denominator !== "number" || !Number.isFinite(denominator)) {
     return { ok: false, reason: "invalid_denominator" };
   }
+  if (
+    sum_squares !== undefined &&
+    (typeof sum_squares !== "number" || !Number.isFinite(sum_squares))
+  ) {
+    return { ok: false, reason: "invalid_sum_squares" };
+  }
 
   return {
     ok: true,
@@ -350,6 +363,7 @@ function validateBackfillRow(value: unknown): BackfillRowValidation {
       day,
       numerator,
       denominator,
+      sum_squares: sum_squares ?? 0,
     },
   };
 }
@@ -383,6 +397,7 @@ async function writeBackfillRollups(
           source,
           numerator: row.numerator,
           denominator: row.denominator,
+          sumSquares: row.sum_squares ?? 0,
         })),
       )
       .onConflictDoUpdate({
@@ -394,10 +409,12 @@ async function writeBackfillRollups(
           rollups.source,
         ],
         // Pinned backfill semantics: DO UPDATE SET numerator =
-        // excluded.numerator, denominator = excluded.denominator.
+        // excluded.numerator, denominator = excluded.denominator (and the
+        // optional mean-metric sum_squares accumulator likewise).
         set: {
           numerator: sql`excluded.numerator`,
           denominator: sql`excluded.denominator`,
+          sumSquares: sql`excluded.sum_squares`,
         },
       });
   }

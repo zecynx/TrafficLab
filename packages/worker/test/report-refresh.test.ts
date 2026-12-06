@@ -121,6 +121,7 @@ async function addRollup(
   metricId: string,
   numerator: number,
   denominator: number,
+  sumSquares = 0,
 ): Promise<void> {
   await db.insert(rollups).values({
     id: crypto.randomUUID(),
@@ -131,6 +132,7 @@ async function addRollup(
     source: "ingest",
     numerator,
     denominator,
+    sumSquares,
   });
 }
 
@@ -254,6 +256,79 @@ async function seedScenario(options: ScenarioOptions = {}): Promise<Scenario> {
   return { tenantId, experimentId, primaryMetricId, guardrailMetricId };
 }
 
+/**
+ * A 50/50 two-arm experiment with a single primary `mean` metric. Rollups are
+ * seeded by the test because the point is the report layer's variance math.
+ */
+async function seedMeanScenario(): Promise<{
+  tenantId: string;
+  experimentId: string;
+  metricId: string;
+}> {
+  const tenantId = await seedTenant();
+  const layerId = crypto.randomUUID();
+  const experimentId = crypto.randomUUID();
+
+  await db.insert(layers).values({
+    id: layerId,
+    tenantId,
+    name: `Layer ${layerId}`,
+    salt: "0123456789abcdef",
+  });
+  await db.insert(experiments).values({
+    id: experimentId,
+    tenantId,
+    layerId,
+    name: `Experiment ${experimentId}`,
+    status: "running",
+    rangeStart: 0,
+    rangeEnd: 10_000,
+    createdBy: crypto.randomUUID(),
+  });
+  await db.insert(variants).values([
+    {
+      id: crypto.randomUUID(),
+      experimentId,
+      key: "control",
+      name: "control",
+      payload: {},
+      subStart: 0,
+      subEnd: 5_000,
+      isControl: true,
+    },
+    {
+      id: crypto.randomUUID(),
+      experimentId,
+      key: "treatment",
+      name: "treatment",
+      payload: {},
+      subStart: 5_000,
+      subEnd: 10_000,
+      isControl: false,
+    },
+  ]);
+
+  const metricId = crypto.randomUUID();
+  await db.insert(metricDefinitions).values({
+    id: metricId,
+    tenantId,
+    name: `Mean metric ${metricId}`,
+    eventName: "purchase",
+    aggregation: "mean",
+    valuePath: "value",
+    direction: "higher_better",
+    isGuardrail: false,
+  });
+  await db.insert(experimentMetrics).values({
+    id: crypto.randomUUID(),
+    experimentId,
+    metricId,
+    isPrimary: true,
+  });
+
+  return { tenantId, experimentId, metricId };
+}
+
 async function snapshotsFor(experimentId: string) {
   return db
     .select()
@@ -328,6 +403,128 @@ describe("report.refresh", () => {
 
     // The compact snapshot column is exactly the payload's alert subset.
     expect(snapshot.alerts).toEqual(payload.alerts);
+  });
+
+  it("computes Welch t significance for mean metrics from sum_squares", async () => {
+    const scenario = await seedMeanScenario();
+
+    // Control: [1,2,3,4] → n=4, Σx=10, Σx²=30 → mean 2.5, s²=1.25.
+    // Treatment: [3,4,5,6,7,8] → n=6, Σx=33, Σx²=199 → mean 5.5,
+    // s²=199/6 − 5.5²=2.91667. Welch t=3.357, df≈7.991, two-sided
+    // p≈0.009992 (independently hand-calculated from these inputs).
+    await addRollup(
+      scenario.experimentId,
+      "control",
+      scenario.metricId,
+      10,
+      4,
+      30,
+    );
+    await addRollup(
+      scenario.experimentId,
+      "treatment",
+      scenario.metricId,
+      33,
+      6,
+      199,
+    );
+
+    await dispatchAction(
+      base,
+      actor(scenario.tenantId, "tenant_admin"),
+      "report.refresh",
+      { experiment_id: scenario.experimentId },
+    );
+
+    const [snapshot] = await snapshotsFor(scenario.experimentId);
+    const payload = snapshot!.payload as any;
+    const control = payload.variants.find(
+      (variant: any) => variant.key === "control",
+    );
+    const treatment = payload.variants.find(
+      (variant: any) => variant.key === "treatment",
+    );
+
+    const controlMetric = control.metrics.find(
+      (metric: any) => metric.metric_id === scenario.metricId,
+    );
+    const treatmentMetric = treatment.metrics.find(
+      (metric: any) => metric.metric_id === scenario.metricId,
+    );
+
+    expect(treatmentMetric).toMatchObject({
+      aggregation: "mean",
+      value: 5.5,
+      numerator: 33,
+      denominator: 6,
+      significant: true,
+    });
+    expect(treatmentMetric.uplift_abs).toBeCloseTo(3, 10);
+    expect(treatmentMetric.uplift_rel).toBeCloseTo(1.2, 10);
+    expect(treatmentMetric.p_value).toBeCloseTo(0.009992, 6);
+
+    // The control arm is still the baseline for itself.
+    expect(controlMetric.p_value).toBeNull();
+  });
+
+  it("reports mean significance as null when it is untestable", async () => {
+    const scenario = await seedMeanScenario();
+    const controlRows = and(
+      eq(rollups.experimentId, scenario.experimentId),
+      eq(rollups.variantKey, "control"),
+      eq(rollups.metricId, scenario.metricId),
+    );
+
+    // Legacy row: no variance accumulator, so the mean variance clamps to 0.
+    await addRollup(
+      scenario.experimentId,
+      "control",
+      scenario.metricId,
+      10,
+      4,
+      0,
+    );
+    await addRollup(
+      scenario.experimentId,
+      "treatment",
+      scenario.metricId,
+      33,
+      6,
+      199,
+    );
+
+    const refresh = async () => {
+      await dispatchAction(
+        base,
+        actor(scenario.tenantId, "tenant_admin"),
+        "report.refresh",
+        { experiment_id: scenario.experimentId },
+      );
+      const [snapshot] = await snapshotsFor(scenario.experimentId);
+      const payload = snapshot!.payload as any;
+      const treatment = payload.variants.find(
+        (variant: any) => variant.key === "treatment",
+      );
+      return treatment.metrics.find(
+        (metric: any) => metric.metric_id === scenario.metricId,
+      );
+    };
+
+    expect((await refresh()).p_value).toBeNull();
+
+    // n < 2: a single value row cannot estimate variance.
+    await db
+      .update(rollups)
+      .set({ numerator: 2.5, denominator: 1, sumSquares: 6.25 })
+      .where(controlRows);
+    expect((await refresh()).p_value).toBeNull();
+
+    // Constant series: s² = 16/4 − 2² = 0 is non-positive → untestable.
+    await db
+      .update(rollups)
+      .set({ numerator: 8, denominator: 4, sumSquares: 16 })
+      .where(controlRows);
+    expect((await refresh()).p_value).toBeNull();
   });
 
   it("refreshes every running experiment in the tenant, skipping paused and other tenants", async () => {

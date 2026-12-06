@@ -43,6 +43,13 @@
       "when": 1796523288721,
       "tag": "0005_trust_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796523647310,
+      "tag": "0006_sum_squares",
+      "breakpoints": true
     }
   ]
 }

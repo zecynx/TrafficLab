@@ -391,6 +391,7 @@ curl -sS https://trafficlab.example.com/api/actions/event.backfill \
 
 - 聚合在 Queue consumer 内按事件时间写入 `rollups`，键为 `(experiment, variant_key, metric, day, source)`，日边界固定 UTC；`ingest` 行累加，`backfill` 行覆盖，报告层（M4）按设计跨 source 求和。
 - `rate` / `count` 对每个事件检查 `event_name` 与 `denominator_event`，分别给分子、分母加 1（同一事件可以同时命中两者）；`mean` 只累计数值行，缺失或非数值（含字符串数字）的行被忽略。
+- **方差累加（M4 起）**：`mean` 在 `rollups.sum_squares` 中与分子同步累加 `x²`，报告层据此用 `s² = sum_squares / n - mean²` 计算方差并做 Welch t 检验；M4 之前写入的旧 rollup 行该列为 `0`，其 `mean` 显著性报告为 `null`（不可检验），需回填或重新聚合后才可用。
 - `denominator_event` 与 `value_path` 建指标时可覆盖，分别默认 `exposure` 与 `props.value`；事件映射字段（`event_name` / `aggregation` / `denominator_event` / `value_path`）创建后不可修改——`metric.update` 只允许改名称、方向与 guardrail，避免静默改变已有 rollup 的含义。
 - 实验一旦挂载指标就恰好有一个主指标：首个挂载自动成为主指标，之后 `metric.attach` 可显式提升并原子降级旧主指标；直接 detach 主指标返回 `409 primary_detach_blocked`。指标被实验挂载或已有历史 rollup 时不可删除（`409 metric_in_use`）。
 - `direction` 为 `higher_better` / `lower_better`，`is_guardrail` 标记护栏指标；两者在 M3 只做元数据，显著性/guardrail 判定与报告计算在 M4。

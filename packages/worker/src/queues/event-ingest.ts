@@ -86,6 +86,8 @@ interface Contribution {
   day: string;
   numerator: number;
   denominator: number;
+  /** Sum of squared values; only `mean` metrics populate it. */
+  sumSquares: number;
 }
 
 interface MessageStats {
@@ -386,6 +388,7 @@ async function writeRollups(
           source: INGEST_SOURCE,
           numerator: row.numerator,
           denominator: row.denominator,
+          sumSquares: row.sumSquares,
         })),
       )
       .onConflictDoUpdate({
@@ -397,10 +400,12 @@ async function writeRollups(
           rollups.source,
         ],
         // Additive ingest semantics: ON CONFLICT DO UPDATE SET
-        // numerator = numerator + excluded.numerator (same for denominator).
+        // numerator = numerator + excluded.numerator (same for denominator
+        // and the mean-metric sum_squares accumulator).
         set: {
           numerator: sql`${rollups.numerator} + excluded.numerator`,
           denominator: sql`${rollups.denominator} + excluded.denominator`,
+          sumSquares: sql`${rollups.sumSquares} + excluded.sum_squares`,
         },
       });
   }
@@ -463,6 +468,7 @@ async function processMessage(
     day: string,
     numerator: number,
     denominator: number,
+    sumSquares: number,
   ): void => {
     const key = `${experimentId}\u0000${variantKey}\u0000${metricId}\u0000${day}`;
     const current = contributions.get(key);
@@ -474,11 +480,13 @@ async function processMessage(
         day,
         numerator,
         denominator,
+        sumSquares,
       });
       return;
     }
     current.numerator += numerator;
     current.denominator += denominator;
+    current.sumSquares += sumSquares;
   };
 
   for (const event of events) {
@@ -538,6 +546,7 @@ async function processMessage(
           day,
           value,
           1,
+          value * value,
         );
         contributed = true;
         continue;
@@ -558,6 +567,7 @@ async function processMessage(
         day,
         numeratorEvent ? 1 : 0,
         denominatorEvent ? 1 : 0,
+        0,
       );
       contributed = true;
     }

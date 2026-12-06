@@ -1,0 +1,1 @@
+ALTER TABLE `rollups` ADD `sum_squares` real DEFAULT 0 NOT NULL;
