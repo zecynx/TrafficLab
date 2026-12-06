@@ -155,12 +155,14 @@ async function attach(
   experimentId: string,
   metricId: string,
   isPrimary: boolean,
+  createdAt?: Date,
 ): Promise<void> {
   await db.insert(experimentMetrics).values({
     id: crypto.randomUUID(),
     experimentId,
     metricId,
     isPrimary,
+    ...(createdAt === undefined ? {} : { createdAt }),
   });
 }
 
@@ -271,7 +273,8 @@ describe("report.get", () => {
       { experiment_id: scenario.experimentId },
     )) as any;
 
-    // SRM observes the exposure denominator of both rate metrics (2,000/arm).
+    // SRM observes a single canonical exposure metric (1,000 exposures/arm),
+    // never the sum of every attached exposure metric (which would read 2,000).
     expect(report.srm).toMatchObject({
       available: true,
       df: 1,
@@ -281,8 +284,8 @@ describe("report.get", () => {
         { variant_key: "treatment", share: 0.5 },
       ],
       observed: [
-        { variant_key: "control", count: 2_000 },
-        { variant_key: "treatment", count: 2_000 },
+        { variant_key: "control", count: 1_000 },
+        { variant_key: "treatment", count: 1_000 },
       ],
     });
 
@@ -307,6 +310,50 @@ describe("report.get", () => {
     ]);
     // A guardrail breach outranks the (non-significant) primary win.
     expect(report.suggested_conclusion.type).toBe("rollback");
+  });
+
+  it("counts a single canonical exposure metric when several are attached", async () => {
+    const scenario = await seedBase();
+    // The earliest-attached exposure metric is deliberately NOT the primary:
+    // SRM must follow attachment order, not the primary flag.
+    const earliestMetricId = await seedMetric(scenario.tenantId);
+    const primaryMetricId = await seedMetric(scenario.tenantId);
+    await attach(
+      scenario.experimentId,
+      earliestMetricId,
+      false,
+      new Date("2024-01-01T00:00:00Z"),
+    );
+    await attach(
+      scenario.experimentId,
+      primaryMetricId,
+      true,
+      new Date("2024-01-02T00:00:00Z"),
+    );
+
+    // Both are exposure rate metrics but report different denominators. Only
+    // the canonical (earliest) one — 1,000/arm — may drive SRM; summing both
+    // would read 1,900/arm and inflate the chi-square.
+    await addRollup(scenario.experimentId, "control", earliestMetricId, 100, 1_000);
+    await addRollup(scenario.experimentId, "treatment", earliestMetricId, 120, 1_000);
+    await addRollup(scenario.experimentId, "control", primaryMetricId, 90, 900);
+    await addRollup(scenario.experimentId, "treatment", primaryMetricId, 108, 900);
+
+    const report = (await dispatchAction(
+      base,
+      actor(scenario.tenantId, "experimenter"),
+      "report.get",
+      { experiment_id: scenario.experimentId },
+    )) as any;
+
+    expect(report.srm).toMatchObject({
+      available: true,
+      breached: false,
+      observed: [
+        { variant_key: "control", count: 1_000 },
+        { variant_key: "treatment", count: 1_000 },
+      ],
+    });
   });
 
   it("suggests a rollout for a significant primary win", async () => {

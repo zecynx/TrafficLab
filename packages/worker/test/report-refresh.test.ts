@@ -602,13 +602,14 @@ describe("report.refresh", () => {
     const payload = snapshot!.payload as any;
 
     // `denominator_event: "exposure"` behaves exactly like the omitted form,
-    // so both exposure metrics' denominators must feed the SRM observation
-    // (primary 1,000 + guardrail 1,000 per arm).
+    // so both metrics qualify as exposure sources, but only the single
+    // canonical (earliest-attached) one is counted: 1,000 exposures per arm,
+    // not the 2,000 sum of both attached metrics.
     expect(payload.srm.available).toBe(true);
     expect(payload.srm.df).toBe(1);
     expect(payload.srm.observed).toEqual([
-      { variant_key: "control", count: 2_000 },
-      { variant_key: "treatment", count: 2_000 },
+      { variant_key: "control", count: 1_000 },
+      { variant_key: "treatment", count: 1_000 },
     ]);
     expect(payload.srm.breached).toBe(false);
   });

@@ -106,6 +106,7 @@ interface LoadedMetric {
   isGuardrail: boolean;
   isPrimary: boolean;
   denominatorEvent: string | null;
+  createdAt: Date;
 }
 
 interface MetricAccumulator {
@@ -205,6 +206,48 @@ export function isExposureDenominator(
   return denominatorEvent === null || denominatorEvent === "exposure";
 }
 
+/**
+ * A metric qualifies as an SRM exposure source only when it counts
+ * rate/count events against the default `exposure` denominator. Multiple such
+ * metrics may be attached to one experiment, but they all observe the same
+ * underlying exposure count, so exactly one is chosen as the canonical source
+ * (see `selectCanonicalExposureMetric`).
+ */
+function isExposureMetric(metric: LoadedMetric): boolean {
+  return (
+    (metric.aggregation === "rate" || metric.aggregation === "count") &&
+    isExposureDenominator(metric.denominatorEvent)
+  );
+}
+
+/**
+ * SRM must count each unit of exposure once. An experiment can carry several
+ * exposure rate/count metrics (e.g. a primary plus a guardrail), and summing
+ * their denominators would multiply the observed arms by the attachment count,
+ * inflating the chi-square and making SRM sensitivity depend on how many
+ * metrics happen to be attached. Instead pick a single canonical source: the
+ * earliest-attached exposure metric, with `metric_id` as a deterministic
+ * tiebreak when `created_at` ties. No exposure metric → undefined, which yields
+ * `available: false` downstream (unchanged).
+ */
+function selectCanonicalExposureMetric(
+  metrics: LoadedMetric[],
+): LoadedMetric | undefined {
+  let canonical: LoadedMetric | undefined;
+  for (const metric of metrics) {
+    if (!isExposureMetric(metric)) continue;
+    if (
+      canonical === undefined ||
+      metric.createdAt.getTime() < canonical.createdAt.getTime() ||
+      (metric.createdAt.getTime() === canonical.createdAt.getTime() &&
+        metric.metricId < canonical.metricId)
+    ) {
+      canonical = metric;
+    }
+  }
+  return canonical;
+}
+
 /** Variant sub-interval length clamped to the experiment range. */
 function inRangeLength(
   variant: { subStart: number; subEnd: number },
@@ -259,6 +302,7 @@ export async function computeReport(
         isGuardrail: metricDefinitions.isGuardrail,
         isPrimary: experimentMetrics.isPrimary,
         denominatorEvent: metricDefinitions.denominatorEvent,
+        createdAt: experimentMetrics.createdAt,
       })
       .from(experimentMetrics)
       .innerJoin(
@@ -293,6 +337,7 @@ export async function computeReport(
     isGuardrail: row.isGuardrail,
     isPrimary: row.isPrimary,
     denominatorEvent: row.denominatorEvent,
+    createdAt: row.createdAt,
   }));
 
   // variantKey → metricId → accumulated numerator/denominator/value.
@@ -396,18 +441,11 @@ export async function computeReport(
     }
   }
 
-  // SRM observation is the exposure denominator count: sum the denominators of
-  // attached rate/count metrics that use the default `exposure` event, whether
-  // it is omitted (null) or set explicitly to "exposure".
-  const exposureMetricIds = new Set(
-    metrics
-      .filter(
-        (metric) =>
-          (metric.aggregation === "rate" || metric.aggregation === "count") &&
-          isExposureDenominator(metric.denominatorEvent),
-      )
-      .map((metric) => metric.metricId),
-  );
+  // SRM observation is the exposure denominator count of a single canonical
+  // exposure metric. Summing every attached exposure metric would multiply the
+  // per-arm count by the number of attachments (and inflate chi-square), so the
+  // earliest-attached exposure metric is used as the one true observed source.
+  const canonicalExposure = selectCanonicalExposureMetric(metrics);
 
   const srmVariants: SrmVariant[] = variantRows
     .filter(
@@ -423,13 +461,10 @@ export async function computeReport(
 
   const observed = new Map<string, number>();
   for (const variant of srmVariants) {
-    let count = 0;
-    const variantSums = sums.get(variant.key);
-    if (variantSums !== undefined) {
-      for (const metricId of exposureMetricIds) {
-        count += variantSums.get(metricId)?.denominator ?? 0;
-      }
-    }
+    const count =
+      canonicalExposure === undefined
+        ? 0
+        : sums.get(variant.key)?.get(canonicalExposure.metricId)?.denominator ?? 0;
     observed.set(variant.key, count);
   }
 
