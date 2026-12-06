@@ -8,9 +8,11 @@ import {
 } from "../db/schema";
 import {
   computeReport,
+  loadReportLinks,
   refreshReportSnapshot,
   ReportNoMetricsError,
   ReportTargetNotFoundError,
+  type ReportLinkSections,
   type ReportPayload,
 } from "../reports/compute";
 import {
@@ -170,14 +172,17 @@ export const reportRefresh = defineAction<
  * the caller's tenant first, so a cross-tenant id is indistinguishable from an
  * unknown one (404). An experiment with no attached metrics has nothing to
  * report on and is rejected as `400 no_metrics`.
+ *
+ * The sister-link blocks (`qj`/`sb`) are assembled from live link tracking
+ * rather than the stats payload, so snapshots keep their stats-only semantics.
  */
 export const reportGet = defineAction<
   z.infer<typeof reportGetInputSchema>,
-  ReportPayload
+  ReportPayload & ReportLinkSections
 >({
   name: "report.get",
   description:
-    "Compute and return an experiment's full live report: variant metrics, significance, SRM, guardrails, alerts, and suggested conclusion.",
+    "Compute and return an experiment's full live report: variant metrics, significance, SRM, guardrails, alerts, suggested conclusion, and sister-link blocks.",
   input: reportGetInputSchema,
   permission: reportReadPermission,
   trustDefault: "auto",
@@ -207,7 +212,11 @@ export const reportGet = defineAction<
     }
 
     try {
-      return await computeReport(ctx.db, experiment.id);
+      const [report, links] = await Promise.all([
+        computeReport(ctx.db, experiment.id),
+        loadReportLinks(ctx.db, experiment.id),
+      ]);
+      return { ...report, ...links };
     } catch (error) {
       // The experiment can be deleted between the guard above and the compute;
       // surface that race as the same 404 rather than an opaque 500.

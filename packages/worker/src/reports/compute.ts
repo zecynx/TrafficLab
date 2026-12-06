@@ -2,15 +2,18 @@ import { desc, eq, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
 import {
   configVersions,
+  experimentLinks,
   experimentMetrics,
   experiments,
   metricDefinitions,
+  qjRounds,
   reportSnapshots,
   rollups,
   variants,
   type ExperimentStatus,
   type MetricAggregation,
   type MetricDirection,
+  type QjRoundStatus,
 } from "../db/schema";
 import { poissonRateTest, welchTTest, zTestTwoProps } from "../stats/tests";
 import { uplift } from "../stats/uplift";
@@ -88,6 +91,41 @@ export interface ReportPayload {
   alerts: ReportAlert[];
   suggested_conclusion: Conclusion;
   computed_at: string;
+}
+
+/** One QueryJudge round as surfaced in the report. */
+export interface ReportQjVariant {
+  variant_key: string;
+  round_status: QjRoundStatus;
+  ndcg: { "10": number | null };
+  error: string | null;
+}
+
+/**
+ * QueryJudge block. `batch` names the latest launch batch when at least one
+ * tracking row exists; it is omitted (not null) when the link is enabled but
+ * nothing has been launched yet.
+ */
+export interface ReportQjSection {
+  enabled: boolean;
+  batch?: number;
+  variants: ReportQjVariant[];
+}
+
+/**
+ * CaseLoop block. Pinned contract degradation (spike B): CaseLoop cases carry
+ * no variant tag, so even an enabled link returns `enabled: false` with the
+ * reason the UI renders instead of fabricating per-variant bad-case compares.
+ */
+export interface ReportSbSection {
+  enabled: false;
+  reason: "caseloop_pending_variant_tag";
+}
+
+/** The two optional sister-link blocks attached by `report.get`. */
+export interface ReportLinkSections {
+  qj: ReportQjSection | null;
+  sb: ReportSbSection | null;
 }
 
 /** Raised when the target experiment id does not exist. */
@@ -302,6 +340,90 @@ function inRangeLength(
     0,
     Math.min(variant.subEnd, rangeEnd) - Math.max(variant.subStart, rangeStart),
   );
+}
+
+/** NDCG@10 from a persisted QJ metrics envelope, or null when absent/invalid. */
+function ndcgAt10(metrics: Record<string, unknown> | null): number | null {
+  if (metrics === null) return null;
+  const overall = metrics.overall;
+  if (overall === null || typeof overall !== "object") return null;
+  const ndcg = (overall as Record<string, unknown>).ndcg;
+  if (ndcg === null || typeof ndcg !== "object") return null;
+  const value = (ndcg as Record<string, unknown>)["10"];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Load the sister-link blocks attached by `report.get`. They are deliberately
+ * separate from `ReportPayload` (and therefore absent from snapshots): round
+ * status is live and changes independently of the stats snapshot.
+ *
+ * - qj: null when there is no link row or QJ is disabled; otherwise the rows of
+ *   the latest batch (max `batch`) ordered by variant key. Enabled with no
+ *   tracking rows → `{ enabled: true, variants: [] }`, with no `batch`.
+ * - sb: null when disabled; otherwise the pinned CaseLoop contract degradation
+ *   (spike B: cases carry no variant tag yet), independent of `sbEnabled`.
+ */
+export async function loadReportLinks(
+  db: DrizzleDb,
+  experimentId: string,
+): Promise<ReportLinkSections> {
+  const [link] = await db
+    .select({
+      qjEnabled: experimentLinks.qjEnabled,
+      sbEnabled: experimentLinks.sbEnabled,
+    })
+    .from(experimentLinks)
+    .where(eq(experimentLinks.experimentId, experimentId))
+    .limit(1);
+
+  if (link === undefined) {
+    return { qj: null, sb: null };
+  }
+
+  let qj: ReportQjSection | null = null;
+  if (link.qjEnabled) {
+    const rounds = await db
+      .select({
+        variantKey: qjRounds.variantKey,
+        batch: qjRounds.batch,
+        status: qjRounds.status,
+        metrics: qjRounds.metrics,
+        error: qjRounds.error,
+      })
+      .from(qjRounds)
+      .where(eq(qjRounds.experimentId, experimentId))
+      .orderBy(qjRounds.variantKey);
+
+    let latestBatch: number | undefined;
+    for (const round of rounds) {
+      if (latestBatch === undefined || round.batch > latestBatch) {
+        latestBatch = round.batch;
+      }
+    }
+
+    qj = {
+      enabled: true,
+      ...(latestBatch === undefined ? {} : { batch: latestBatch }),
+      variants: rounds
+        .filter((round) => round.batch === latestBatch)
+        .map((round) => ({
+          variant_key: round.variantKey,
+          round_status: round.status,
+          ndcg: { "10": ndcgAt10(round.metrics) },
+          error: round.error,
+        })),
+    };
+  }
+
+  return {
+    qj,
+    // Pinned degradation: an enabled CaseLoop link is not comparable until
+    // cases expose a variant tag, so never fabricate per-variant semantics.
+    sb: link.sbEnabled
+      ? { enabled: false, reason: "caseloop_pending_variant_tag" }
+      : null,
+  };
 }
 
 /**
