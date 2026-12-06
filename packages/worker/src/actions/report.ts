@@ -68,11 +68,13 @@ const trustSetInputSchema = z.object({
  * Recompute one experiment's report and persist its snapshot. With no id,
  * refresh every running experiment in the caller's tenant; paused experiments
  * are intentionally left alone (their snapshot reflects the last running
- * state until the next manual refresh).
+ * state until the next manual refresh). A failing experiment in the sweep is
+ * logged and counted rather than aborting the rest of the batch, mirroring the
+ * cron's per-experiment isolation.
  */
 export const reportRefresh = defineAction<
   z.infer<typeof reportRefreshInputSchema>,
-  { refreshed: number }
+  { refreshed: number; failed: number }
 >({
   name: "report.refresh",
   description:
@@ -100,7 +102,7 @@ export const reportRefresh = defineAction<
       }
 
       await refreshReportSnapshot(ctx.db, experiment.id);
-      return { refreshed: 1 };
+      return { refreshed: 1, failed: 0 };
     }
 
     const running = await ctx.db
@@ -115,11 +117,20 @@ export const reportRefresh = defineAction<
       .orderBy(experiments.createdAt, experiments.id);
 
     let refreshed = 0;
+    let failed = 0;
     for (const experiment of running) {
-      await refreshReportSnapshot(ctx.db, experiment.id);
-      refreshed += 1;
+      try {
+        await refreshReportSnapshot(ctx.db, experiment.id);
+        refreshed += 1;
+      } catch (error) {
+        failed += 1;
+        console.error("report.refresh: snapshot failed", {
+          experimentId: experiment.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
-    return { refreshed };
+    return { refreshed, failed };
   },
 });
 

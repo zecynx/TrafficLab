@@ -350,7 +350,7 @@ describe("report.refresh", () => {
       { experiment_id: scenario.experimentId },
     );
 
-    expect(output).toEqual({ refreshed: 1 });
+    expect(output).toEqual({ refreshed: 1, failed: 0 });
 
     const snapshots = await snapshotsFor(scenario.experimentId);
     expect(snapshots).toHaveLength(1);
@@ -547,7 +547,7 @@ describe("report.refresh", () => {
       {},
     );
 
-    expect(output).toEqual({ refreshed: 1 });
+    expect(output).toEqual({ refreshed: 1, failed: 0 });
     expect(await snapshotsFor(running.experimentId)).toHaveLength(1);
     expect(await snapshotsFor(paused.experimentId)).toHaveLength(0);
     expect(await snapshotsFor(otherTenantRunning.experimentId)).toHaveLength(0);
