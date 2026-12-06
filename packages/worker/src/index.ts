@@ -14,9 +14,9 @@ import { handleScheduledReportRefresh } from "./cron/report-refresh";
 import { handleEventIngestBatch } from "./queues/event-ingest";
 
 /** Keep in sync with [[triggers]] crons in wrangler.toml. */
-export const CLEANUP_CRON = "37 3 * * *";
-export const REPORT_REFRESH_CRON = "13,43 * * * *";
-export const QJ_SYNC_CRON = "23,53 * * * *";
+const CLEANUP_CRON = "37 3 * * *";
+const REPORT_REFRESH_CRON = "13,43 * * * *";
+const QJ_SYNC_CRON = "23,53 * * * *";
 
 const app = new Hono<AppEnv>();
 
