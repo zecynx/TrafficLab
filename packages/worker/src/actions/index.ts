@@ -54,6 +54,7 @@ import {
   setWebhook,
 } from "./event";
 import { reportGet, reportRefresh, trustGet, trustSet } from "./report";
+import { opsSummary } from "./ops";
 
 registerAction(createToken);
 registerAction(listTokens);
@@ -112,3 +113,5 @@ registerAction(reportRefresh);
 registerAction(reportGet);
 registerAction(trustGet);
 registerAction(trustSet);
+
+registerAction(opsSummary);
