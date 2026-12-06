@@ -258,7 +258,11 @@ export const trustSet = defineAction<
   description: "Override one action's trust mode for the tenant.",
   input: trustSetInputSchema,
   permission: trustWritePermission,
-  trustDefault: "auto",
+  // A token must not lift the gate it is subject to: changing trust policy is
+  // itself a human decision. Cookie sessions are unaffected by the gate; a
+  // tenant that genuinely wants token-managed trust can first set
+  // `trust.set` to auto from a cookie session.
+  trustDefault: "confirm",
   audit: { entity: "trust" },
   handler: async (ctx, input) => {
     const tenantId = ctx.actor.tenantId;

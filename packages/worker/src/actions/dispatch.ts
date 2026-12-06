@@ -28,9 +28,9 @@ function redact(value: unknown): unknown {
 /**
  * Execute a domain action through the command layer.
  *
- * Fixed order: getAction → zod safeParse → permission → handler → audit →
- * return output. Handler errors are re-thrown untouched (the route layer
- * sanitizes them). A successful dispatch awaits the audit write so it is
+ * Fixed order: getAction → zod safeParse → permission → trust gate → handler
+ * → audit → return output. Handler errors are re-thrown untouched (the route
+ * layer sanitizes them). A successful dispatch awaits the audit write so it is
  * never lost to the Workers runtime terminating an un-awaited promise.
  */
 export async function dispatchAction(

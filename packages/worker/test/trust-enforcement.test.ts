@@ -228,6 +228,54 @@ describe("trust enforcement in dispatch", () => {
     const body = (await res.json()) as { assignments: unknown[] };
     expect(body.assignments).toHaveLength(1);
   });
+
+  it("rejects a token actor changing trust policy (trust.set defaults to confirm)", async () => {
+    const cookie = await register();
+    const token = await createToken(cookie);
+
+    const res = await postJson(
+      "/api/actions/trust.set",
+      { action: "experiment.conclude", mode: "auto" },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "trust_requires_human" });
+
+    // The denied call must not have written an override.
+    const entries = await catalog(cookie);
+    expect(
+      entries.find((entry) => entry.name === "experiment.conclude"),
+    ).toMatchObject({ requiresHuman: true });
+  });
+
+  it("lets a cookie session change trust policy", async () => {
+    const cookie = await register();
+
+    const res = await setTrust(cookie, "trust.set", "auto");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("lets a token change trust policy only after a human opts trust.set into auto", async () => {
+    const cookie = await register();
+    const layerId = await makeLayer(cookie);
+    const token = await createToken(cookie);
+
+    expect((await setTrust(cookie, "trust.set", "auto")).status).toBe(200);
+
+    const broadened = await postJson(
+      "/api/actions/trust.set",
+      { action: "experiment.conclude", mode: "auto" },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(broadened.status).toBe(200);
+    expect(await broadened.json()).toEqual({ ok: true });
+
+    const experimentId = await createRunningExperiment(cookie, layerId);
+    const res = await conclude({ authorization: `Bearer ${token}` }, experimentId);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { status: string }).status).toBe("concluded");
+  });
 });
 
 describe("trust metadata in the action catalog", () => {
@@ -236,14 +284,18 @@ describe("trust metadata in the action catalog", () => {
     const entries = await catalog(cookie);
     const byName = new Map(entries.map((entry) => [entry.name, entry]));
 
-    expect(byName.get("experiment.conclude")).toMatchObject({
-      trustDefault: "confirm",
-      requiresHuman: true,
-    });
-    expect(byName.get("experiment.start")).toMatchObject({
-      trustDefault: "confirm",
-      requiresHuman: true,
-    });
+    for (const name of [
+      "experiment.conclude",
+      "experiment.start",
+      "experiment.pause",
+      "experiment.resume",
+      "experiment.archive",
+    ]) {
+      expect(byName.get(name)).toMatchObject({
+        trustDefault: "confirm",
+        requiresHuman: true,
+      });
+    }
     expect(byName.get("assignment.assign")).toMatchObject({
       trustDefault: "auto",
       requiresHuman: false,

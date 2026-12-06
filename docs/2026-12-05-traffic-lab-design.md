@@ -98,7 +98,7 @@
 
 - **系统 Agent**（Worker 内 Queue/Cron 驱动）：统计报告刷新（Cron 定时重算 + 事件消费触发）、SRM 告警、guardrail 越线告警（默认仅告警；自动 pause 为信任策略可选项）。
 - **外部 Agent**：全部能力经 MCP 暴露——建实验、调流量、查报告、拉取待决实验列表、记录结论。Agent 可作为"远程实验操作员"参与。
-- **信任策略**（逐动作布尔配置，不做通用策略引擎）：默认自动执行 {report_refresh、assignment、srm_check}；默认必须人类 {conclude（决策）、rollout/pause 等状态变更}。默认值即配置，可逐动作修改。
+- **信任策略**（逐动作布尔配置，不做通用策略引擎）：默认自动执行 {report_refresh、assignment、srm_check}；默认必须人类 {conclude（决策）、rollout/pause 等状态变更}。默认值即配置，可逐动作修改。`trust.set` 自身默认 `confirm`：token 默认不能修改信任策略，需先由人类（cookie 会话）将 `trust.set` 放宽为 `auto`。
 
 ### Web UI（主要页面）
 
