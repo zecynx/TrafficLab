@@ -11,6 +11,12 @@ declare global {
       /** Producer for the `event-ingest` queue. */
       EVENTS_QUEUE: Queue;
       /**
+       * 32-byte AES-256-GCM master key for sister-project link tokens (64 hex
+       * or 44 base64 chars). Optional so a deployment without it still boots;
+       * credential writes/reads that need it fail closed at the action layer.
+       */
+      CREDENTIAL_KEY?: string;
+      /**
        * Test-only binding: drizzle migrations injected by vitest.config.ts via
        * `readD1Migrations`, then applied by each test file's `beforeAll`.
        * Never set in production.
