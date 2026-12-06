@@ -13,6 +13,7 @@ interface NavItem {
     | "experiments"
     | "metrics"
     | "playground"
+    | "links"
     | "members"
     | "tokens"
     | "audit";
@@ -26,6 +27,12 @@ const NAV_ITEMS: readonly NavItem[] = [
   { key: "experiments", to: "/experiments", roles: null },
   { key: "metrics", to: "/metrics", roles: null },
   { key: "playground", to: "/playground", roles: null },
+  // Link reads are admin + experimenter; writes and `link.test` are admin-only.
+  {
+    key: "links",
+    to: "/links",
+    roles: ["tenant_admin", "experimenter"],
+  },
   { key: "members", to: "/admin/members", roles: ["tenant_admin"] },
   { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"] },
   { key: "audit", to: "/admin/audit", roles: ["tenant_admin"] },

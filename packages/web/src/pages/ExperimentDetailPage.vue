@@ -145,6 +145,32 @@ interface ReportConclusion {
   text: string;
 }
 
+type QjRoundStatus = "creating" | "rating" | "done" | "failed";
+
+/** One QueryJudge round as surfaced by the report's `qj` block. */
+interface ReportQjVariant {
+  variant_key: string;
+  round_status: QjRoundStatus;
+  ndcg: { "10": number | null };
+  error: string | null;
+}
+
+/**
+ * `qj` is null when the experiment has no link row or QueryJudge is disabled;
+ * an enabled link with no launches has `variants: []` and no `batch`.
+ */
+interface ReportQjSection {
+  enabled: boolean;
+  batch?: number;
+  variants: ReportQjVariant[];
+}
+
+/** Pinned CaseLoop contract degradation; the literal reason drives UI copy. */
+interface ReportSbSection {
+  enabled: false;
+  reason: string;
+}
+
 /** Full live report payload returned by `report.get`. */
 interface ReportPayload {
   experiment_id: string;
@@ -158,6 +184,26 @@ interface ReportPayload {
   alerts: ReportAlert[];
   suggested_conclusion: ReportConclusion;
   computed_at: string;
+  qj: ReportQjSection | null;
+  sb: ReportSbSection | null;
+}
+
+/** One comparison row, joined by `variant_key` (never by array index). */
+interface QjRow {
+  key: string;
+  name: string;
+  status: QjRoundStatus | null;
+  ndcg: number | null;
+  error: string | null;
+}
+
+interface QjLaunchResponse {
+  batch: number;
+  rounds: Array<{
+    variant_key: string;
+    round_id: string;
+    status: QjRoundStatus;
+  }>;
 }
 
 /** Flattened primary-metric table row: one variant's numbers. */
@@ -234,6 +280,26 @@ const reportBusy = ref(false);
 const reportError = ref<string | null>(null);
 const reportRefreshError = ref<string | null>(null);
 
+/**
+ * The worker exposes no read-back for an experiment's saved link CSVs, so the
+ * qj editor is write-only: toggles are inferred from the live report blocks and
+ * the CSV drafts start empty. This gap is called out in the report.
+ */
+const qjEnabled = ref(false);
+const qjQueriesCsv = ref("");
+const qjVariantCsv = reactive<Record<string, string>>({});
+const qjBusy = ref(false);
+const qjSaveError = ref<string | null>(null);
+const qjNotice = ref<string | null>(null);
+const launchBusy = ref(false);
+const launchError = ref<string | null>(null);
+const launchNotice = ref<string | null>(null);
+
+const sbEnabled = ref(false);
+const sbBusy = ref(false);
+const sbSaveError = ref<string | null>(null);
+const sbNotice = ref<string | null>(null);
+
 const dialog = ref<Dialog>(null);
 const pending = ref(false);
 const formError = ref<string | null>(null);
@@ -276,6 +342,31 @@ function currentId(): string {
   return value ?? "";
 }
 
+/** Drop drafts and toggle state when navigating to a different experiment. */
+function resetLinkForms(): void {
+  qjEnabled.value = false;
+  qjQueriesCsv.value = "";
+  for (const key of Object.keys(qjVariantCsv)) delete qjVariantCsv[key];
+  qjSaveError.value = null;
+  qjNotice.value = null;
+  launchError.value = null;
+  launchNotice.value = null;
+  sbEnabled.value = false;
+  sbSaveError.value = null;
+  sbNotice.value = null;
+}
+
+/** Keep one results-CSV draft per current variant key. */
+function syncQjVariantDrafts(exp: ExperimentDetail): void {
+  const keys = new Set(exp.variants.map((variant) => variant.key));
+  for (const key of Object.keys(qjVariantCsv)) {
+    if (!keys.has(key)) delete qjVariantCsv[key];
+  }
+  for (const key of keys) {
+    if (!(key in qjVariantCsv)) qjVariantCsv[key] = "";
+  }
+}
+
 async function loadLayers(): Promise<void> {
   try {
     layers.value = await api<LayerSummary[]>("/api/actions/layer.list", {
@@ -296,6 +387,7 @@ async function loadExperiment(): Promise<void> {
     experiment.value = null;
     report.value = null;
     reportError.value = null;
+    resetLinkForms();
     loading.value = false;
     loadError.value = t("error.not_found");
     return;
@@ -308,6 +400,7 @@ async function loadExperiment(): Promise<void> {
     report.value = null;
     reportError.value = null;
     reportRefreshError.value = null;
+    resetLinkForms();
   }
 
   try {
@@ -317,6 +410,7 @@ async function loadExperiment(): Promise<void> {
     );
     if (seq !== requestSeq) return;
     experiment.value = detail;
+    syncQjVariantDrafts(detail);
     actionError.value = null;
     reportRefreshError.value = null;
     void loadLayers();
@@ -352,6 +446,9 @@ async function loadReport(): Promise<void> {
     });
     if (seq !== reportSeq) return;
     report.value = payload;
+    // The report blocks are the only server-side read-back of link enablement.
+    qjEnabled.value = payload.qj !== null;
+    sbEnabled.value = payload.sb !== null;
   } catch (cause) {
     if (seq !== reportSeq) return;
     report.value = null;
@@ -884,6 +981,235 @@ function reportDayRange(): string {
     start: range.start,
     end: range.end,
   });
+}
+
+/**
+ * `qj`/`sb` are the report's live read-back of experiment-link state: null when
+ * the link is disabled (or no row exists), non-null when enabled.
+ */
+const qjConfigured = computed(() => report.value?.qj?.enabled === true);
+const sbConfigured = computed(() => (report.value?.sb ?? null) !== null);
+const qjBatch = computed(() => report.value?.qj?.batch ?? null);
+
+/**
+ * Join report rounds to experiment variants by `variant_key`: the report block
+ * is ordered by key while `ReportPayload.variants` follows subStart, so zipping
+ * by index would mismatch arms.
+ */
+const qjRows = computed<QjRow[]>(() => {
+  const exp = experiment.value;
+  if (exp === null) return [];
+
+  const byKey = new Map<string, ReportQjVariant>();
+  for (const round of report.value?.qj?.variants ?? []) {
+    byKey.set(round.variant_key, round);
+  }
+
+  const rows: QjRow[] = exp.variants.map((variant) => {
+    const round = byKey.get(variant.key);
+    return {
+      key: variant.key,
+      name: variant.name,
+      status: round?.round_status ?? null,
+      ndcg: round?.ndcg["10"] ?? null,
+      error: round?.error ?? null,
+    };
+  });
+
+  // Orphan rounds (variant removed after launch) still surface.
+  const known = new Set(exp.variants.map((variant) => variant.key));
+  for (const round of report.value?.qj?.variants ?? []) {
+    if (known.has(round.variant_key)) continue;
+    rows.push({
+      key: round.variant_key,
+      name: round.variant_key,
+      status: round.round_status,
+      ndcg: round.ndcg["10"],
+      error: round.error,
+    });
+  }
+  return rows;
+});
+
+/** Chips only cover variants that actually have a tracking round. */
+const qjRoundRows = computed(() =>
+  qjRows.value.filter((row) => row.status !== null),
+);
+
+const canLaunchQj = computed(() => {
+  const status = experiment.value?.status;
+  return (
+    canWrite.value &&
+    qjConfigured.value &&
+    (status === "running" || status === "paused")
+  );
+});
+
+function qjRoundLabel(status: QjRoundStatus | null): string {
+  if (status === null) return t("page.experimentLinks.roundNone");
+  return t(`page.experimentLinks.roundStatus.${status}`);
+}
+
+function qjRoundTone(
+  status: QjRoundStatus | null,
+): "neutral" | "accent" | "success" | "warning" | "danger" {
+  switch (status) {
+    case "creating":
+      return "warning";
+    case "rating":
+      return "accent";
+    case "done":
+      return "success";
+    case "failed":
+      return "danger";
+    case null:
+      return "neutral";
+  }
+}
+
+function formatNdcg(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return String(Math.round(value * 10_000) / 10_000);
+}
+
+/** Render the pinned degradation literal with localized, human-readable copy. */
+function sbReasonLabel(reason: string): string {
+  const key = `page.experimentLinks.sbDegradedReason.${reason}`;
+  if (te(key)) return t(key);
+  return t("page.experimentLinks.sbUnknownReason", { reason });
+}
+
+const qjColumns = computed<UiTableColumn<QjRow>[]>(() => [
+  {
+    key: "key",
+    label: t("page.experimentLinks.columnVariant"),
+    width: "220px",
+  },
+  {
+    key: "status",
+    label: t("page.experimentLinks.columnRoundStatus"),
+    width: "120px",
+  },
+  {
+    key: "ndcg",
+    label: t("page.experimentLinks.columnNdcg"),
+    width: "140px",
+    align: "right",
+  },
+  { key: "error", label: t("page.experimentLinks.columnError") },
+]);
+
+/**
+ * Persist the QueryJudge CSV payload. Enabling requires a complete set (the
+ * worker validates the same invariant); disabling preserves the stored CSVs.
+ */
+async function saveQjConfig(): Promise<void> {
+  const exp = experiment.value;
+  if (exp === null || !canWrite.value || qjBusy.value) return;
+
+  qjSaveError.value = null;
+  qjNotice.value = null;
+
+  const body: {
+    experiment_id: string;
+    enabled: boolean;
+    queries_csv?: string;
+    variant_data?: Array<{ variant_key: string; results_csv: string }>;
+  } = { experiment_id: exp.id, enabled: qjEnabled.value };
+
+  if (qjEnabled.value) {
+    const queries = qjQueriesCsv.value.trim();
+    if (queries === "") {
+      qjSaveError.value = t("page.experimentLinks.queriesRequired");
+      return;
+    }
+
+    const variantData: Array<{ variant_key: string; results_csv: string }> = [];
+    for (const variant of exp.variants) {
+      const csv = (qjVariantCsv[variant.key] ?? "").trim();
+      if (csv === "") {
+        qjSaveError.value = t("page.experimentLinks.variantResultsRequired", {
+          key: variant.key,
+        });
+        return;
+      }
+      variantData.push({ variant_key: variant.key, results_csv: csv });
+    }
+
+    body.queries_csv = queries;
+    body.variant_data = variantData;
+  }
+
+  qjBusy.value = true;
+  try {
+    await api("/api/actions/experiment.qj.configure", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (experiment.value?.id !== exp.id) return;
+    qjNotice.value = t("page.experimentLinks.qjSaved");
+    await loadReport();
+  } catch (cause) {
+    if (experiment.value?.id === exp.id) {
+      qjSaveError.value = messageFor(cause);
+    }
+  } finally {
+    qjBusy.value = false;
+  }
+}
+
+async function saveSbConfig(): Promise<void> {
+  const exp = experiment.value;
+  if (exp === null || !canWrite.value || sbBusy.value) return;
+
+  sbBusy.value = true;
+  sbSaveError.value = null;
+  sbNotice.value = null;
+  try {
+    await api("/api/actions/experiment.sb.configure", {
+      method: "POST",
+      body: JSON.stringify({
+        experiment_id: exp.id,
+        enabled: sbEnabled.value,
+      }),
+    });
+    if (experiment.value?.id !== exp.id) return;
+    sbNotice.value = t("page.experimentLinks.sbSaved");
+    await loadReport();
+  } catch (cause) {
+    if (experiment.value?.id === exp.id) {
+      sbSaveError.value = messageFor(cause);
+    }
+  } finally {
+    sbBusy.value = false;
+  }
+}
+
+async function launchQj(): Promise<void> {
+  const exp = experiment.value;
+  if (exp === null || !canLaunchQj.value || launchBusy.value) return;
+
+  launchBusy.value = true;
+  launchError.value = null;
+  launchNotice.value = null;
+  try {
+    const result = await api<QjLaunchResponse>("/api/actions/link.qjLaunch", {
+      method: "POST",
+      body: JSON.stringify({ experiment_id: exp.id }),
+    });
+    if (experiment.value?.id !== exp.id) return;
+    launchNotice.value = t("page.experimentLinks.launchSuccess", {
+      batch: result.batch,
+    });
+    // Reload so the new batch's rounds and status chips appear immediately.
+    await loadReport();
+  } catch (cause) {
+    if (experiment.value?.id === exp.id) {
+      launchError.value = messageFor(cause);
+    }
+  } finally {
+    launchBusy.value = false;
+  }
 }
 
 function closeDialog(): void {
@@ -1690,6 +2016,253 @@ async function submitDelete(): Promise<void> {
       </UiCard>
 
       <UiCard
+        :title="t('page.experimentLinks.title')"
+        :description="t('page.experimentLinks.description')"
+      >
+        <p v-if="!canWrite" class="detail-note">
+          {{ t("page.experimentLinks.viewerNote") }}
+        </p>
+
+        <section class="link-section">
+          <header class="link-section__head">
+            <h3 class="link-section__title">
+              {{ t("page.experimentLinks.qjTitle") }}
+            </h3>
+            <UiBadge :variant="qjConfigured ? 'success' : 'neutral'">
+              {{
+                qjConfigured
+                  ? t("page.experimentLinks.qjEnabledBadge")
+                  : t("page.experimentLinks.qjDisabledBadge")
+              }}
+            </UiBadge>
+            <span v-if="qjBatch !== null" class="link-section__meta">
+              {{ t("page.experimentLinks.batch", { batch: qjBatch }) }}
+            </span>
+          </header>
+          <p class="detail-hint">
+            {{ t("page.experimentLinks.qjDescription") }}
+          </p>
+
+          <template v-if="canWrite">
+            <label class="detail-check">
+              <input v-model="qjEnabled" type="checkbox" :disabled="qjBusy" />
+              <span>{{ t("page.experimentLinks.qjEnable") }}</span>
+            </label>
+
+            <div v-if="qjEnabled" class="link-config">
+              <p class="detail-hint">
+                {{ t("page.experimentLinks.qjReadbackHint") }}
+              </p>
+              <label class="detail-field">
+                <span class="detail-field__label">
+                  {{ t("page.experimentLinks.queriesLabel") }}
+                </span>
+                <textarea
+                  v-model="qjQueriesCsv"
+                  class="detail-textarea detail-textarea--code"
+                  rows="3"
+                  spellcheck="false"
+                  :placeholder="t('page.experimentLinks.queriesPlaceholder')"
+                  :disabled="qjBusy"
+                />
+                <span class="detail-hint">
+                  {{ t("page.experimentLinks.queriesHint") }}
+                </span>
+              </label>
+
+              <div class="link-variants">
+                <span class="detail-field__label">
+                  {{ t("page.experimentLinks.variantResultsLabel") }}
+                </span>
+                <p class="detail-hint">
+                  {{ t("page.experimentLinks.variantResultsHint") }}
+                </p>
+                <div
+                  v-for="variant in experiment.variants"
+                  :key="variant.id"
+                  class="link-variant"
+                >
+                  <code class="link-variant__key">{{ variant.key }}</code>
+                  <textarea
+                    v-model="qjVariantCsv[variant.key]"
+                    class="detail-textarea detail-textarea--code"
+                    rows="3"
+                    spellcheck="false"
+                    :placeholder="
+                      t('page.experimentLinks.variantResultsPlaceholder')
+                    "
+                    :disabled="qjBusy"
+                  />
+                </div>
+                <p
+                  v-if="experiment.variants.length === 0"
+                  class="detail-state"
+                >
+                  {{ t("page.experimentDetail.variantsEmpty") }}
+                </p>
+              </div>
+            </div>
+
+            <div class="link-actions">
+              <UiButton
+                size="sm"
+                variant="secondary"
+                :loading="qjBusy"
+                :disabled="qjBusy"
+                @click="saveQjConfig"
+              >
+                {{
+                  qjBusy
+                    ? t("page.experimentLinks.qjSaving")
+                    : t("page.experimentLinks.qjSave")
+                }}
+              </UiButton>
+              <UiButton
+                v-if="qjConfigured"
+                size="sm"
+                variant="primary"
+                :loading="launchBusy"
+                :disabled="!canLaunchQj || launchBusy"
+                @click="launchQj"
+              >
+                {{
+                  launchBusy
+                    ? t("page.experimentLinks.launching")
+                    : t("page.experimentLinks.launch")
+                }}
+              </UiButton>
+              <RouterLink class="detail-link" to="/links">
+                {{ t("page.experimentLinks.manageLinks") }}
+              </RouterLink>
+            </div>
+
+            <p v-if="qjConfigured && !canLaunchQj" class="detail-hint">
+              {{ t("page.experimentLinks.launchStatusHint") }}
+            </p>
+            <p v-if="qjSaveError" class="detail-error" role="alert">
+              {{ qjSaveError }}
+            </p>
+            <p v-if="qjNotice" class="link-notice">{{ qjNotice }}</p>
+            <p v-if="launchError" class="detail-error" role="alert">
+              {{ launchError }}
+            </p>
+            <p v-if="launchNotice" class="link-notice">{{ launchNotice }}</p>
+          </template>
+
+          <p v-if="!canWrite && !qjConfigured" class="detail-state">
+            {{ t("page.experimentLinks.qjDisabledEmpty") }}
+          </p>
+
+          <template v-if="qjConfigured">
+            <div class="link-rounds">
+              <span class="link-section__subtitle">
+                {{ t("page.experimentLinks.roundsTitle") }}
+              </span>
+              <p v-if="qjRoundRows.length === 0" class="detail-state">
+                {{ t("page.experimentLinks.noRounds") }}
+              </p>
+              <div v-else class="link-chips">
+                <span
+                  v-for="row in qjRoundRows"
+                  :key="row.key"
+                  class="link-chip"
+                >
+                  <code class="link-chip__key">{{ row.key }}</code>
+                  <UiBadge :variant="qjRoundTone(row.status)">
+                    {{ qjRoundLabel(row.status) }}
+                  </UiBadge>
+                </span>
+              </div>
+            </div>
+
+            <UiTable
+              :columns="qjColumns"
+              :rows="qjRows"
+              row-key="key"
+              :empty-text="t('page.experimentLinks.noRounds')"
+            >
+              <template #cell-key="{ row }">
+                <div class="link-variant-label">
+                  <code class="link-variant__key">{{ row.key }}</code>
+                  <span class="link-variant__name">{{ row.name }}</span>
+                </div>
+              </template>
+              <template #cell-status="{ row }">
+                <UiBadge :variant="qjRoundTone(row.status)">
+                  {{ qjRoundLabel(row.status) }}
+                </UiBadge>
+              </template>
+              <template #cell-ndcg="{ row }">
+                <span class="report-mono">{{ formatNdcg(row.ndcg) }}</span>
+              </template>
+              <template #cell-error="{ row }">
+                <span v-if="row.error" class="link-error-text">
+                  {{ row.error }}
+                </span>
+                <span v-else class="report-muted">—</span>
+              </template>
+            </UiTable>
+          </template>
+        </section>
+
+        <section class="link-section">
+          <header class="link-section__head">
+            <h3 class="link-section__title">
+              {{ t("page.experimentLinks.sbTitle") }}
+            </h3>
+            <UiBadge :variant="sbConfigured ? 'warning' : 'neutral'">
+              {{
+                sbConfigured
+                  ? t("page.experimentLinks.sbEnabledBadge")
+                  : t("page.experimentLinks.sbDisabledBadge")
+              }}
+            </UiBadge>
+          </header>
+          <p class="detail-hint">
+            {{ t("page.experimentLinks.sbDescription") }}
+          </p>
+
+          <template v-if="canWrite">
+            <label class="detail-check">
+              <input v-model="sbEnabled" type="checkbox" :disabled="sbBusy" />
+              <span>{{ t("page.experimentLinks.sbEnable") }}</span>
+            </label>
+            <div class="link-actions">
+              <UiButton
+                size="sm"
+                variant="secondary"
+                :loading="sbBusy"
+                :disabled="sbBusy"
+                @click="saveSbConfig"
+              >
+                {{
+                  sbBusy
+                    ? t("page.experimentLinks.sbSaving")
+                    : t("page.experimentLinks.sbSave")
+                }}
+              </UiButton>
+            </div>
+            <p v-if="sbSaveError" class="detail-error" role="alert">
+              {{ sbSaveError }}
+            </p>
+            <p v-if="sbNotice" class="link-notice">{{ sbNotice }}</p>
+          </template>
+
+          <div v-if="report && report.sb" class="link-degraded" role="status">
+            <UiBadge variant="warning">
+              {{ t("page.experimentLinks.sbDegradedBadge") }}
+            </UiBadge>
+            <span class="report-banner__text">
+              {{ sbReasonLabel(report.sb.reason) }}
+            </span>
+          </div>
+          <p v-else-if="!sbConfigured" class="detail-state">
+            {{ t("page.experimentLinks.sbDisabled") }}
+          </p>
+        </section>
+      </UiCard>
+
+      <UiCard
         :title="t('page.experimentDetail.versionsTitle')"
         :description="
           t('page.experimentDetail.versionsDescription', {
@@ -2457,6 +3030,149 @@ async function submitDelete(): Promise<void> {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.link-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.link-section + .link-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.link-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.link-section__title {
+  margin: 0;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.link-section__subtitle {
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.link-section__meta {
+  margin-left: auto;
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.link-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.link-variants {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.link-variant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+
+.link-variant__key {
+  align-self: flex-start;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.link-variant__name {
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.link-variant-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.link-notice {
+  margin: 0;
+  color: var(--success);
+  font-size: 12px;
+}
+
+.link-rounds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.link-chip__key {
+  padding: 1px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.link-error-text {
+  color: var(--danger);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.link-degraded {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
 }
 
 .detail-form {

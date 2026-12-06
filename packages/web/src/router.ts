@@ -11,6 +11,7 @@ import ExperimentDetailPage from "./pages/ExperimentDetailPage.vue";
 import ExperimentsPage from "./pages/ExperimentsPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LayersPage from "./pages/LayersPage.vue";
+import LinksPage from "./pages/LinksPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import MetricsPage from "./pages/MetricsPage.vue";
 import PlaygroundPage from "./pages/PlaygroundPage.vue";
@@ -89,6 +90,11 @@ export const routes: RouteRecordRaw[] = [
         path: "playground",
         name: "playground",
         component: PlaygroundPage,
+      },
+      {
+        path: "links",
+        name: "links",
+        component: LinksPage,
       },
       {
         path: "admin/members",
