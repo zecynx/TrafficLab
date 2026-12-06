@@ -19,6 +19,7 @@ export default {
       metrics: "指标库",
       playground: "分配 Playground",
       links: "姐妹项目",
+      trust: "信任策略",
       members: "成员管理",
       tokens: "API Token",
       audit: "审计日志",
@@ -418,6 +419,35 @@ export default {
       nameRequired: "请输入连接名称。",
       endpointInvalid: "请输入合法的 http(s) 接入地址。",
     },
+    trust: {
+      title: "信任策略",
+      description:
+        "按动作配置 API Token 的信任策略；登录会话不受限制，始终可执行确认动作。",
+      noAccess: "当前角色无权查看信任策略。",
+      readOnlyNote:
+        "当前角色只能查看信任策略，切换 auto / confirm 需由租户管理员操作。",
+      columns: {
+        action: "动作",
+        defaultMode: "默认模式",
+        currentMode: "当前模式",
+        source: "来源",
+      },
+      mode: {
+        auto: "自动执行",
+        confirm: "需人工确认",
+      },
+      source: {
+        default: "默认",
+        tenant: "租户覆盖",
+      },
+      setAuto: "设为自动",
+      setConfirm: "设为需确认",
+      updating: "正在更新…",
+      confirmHint:
+        "需人工确认：API Token 调用将被拒绝（trust_requires_human），需由登录会话执行。",
+      updateFailed: "更新 {action} 失败：{message}",
+      empty: "没有可配置的动作。",
+    },
     experimentLinks: {
       title: "姐妹项目联动",
       description:
@@ -655,6 +685,8 @@ export default {
     qj_not_configured:
       "QueryJudge 联动尚未配置完成（连接、Token 或 CSV 缺失）。",
     qj_error: "QueryJudge 请求失败，请检查连接配置后重试。",
+    trust_requires_human:
+      "该动作当前需要人工确认，API Token 调用已被拒绝（trust_requires_human）。",
     unknown: "发生未知错误。",
   },
 };

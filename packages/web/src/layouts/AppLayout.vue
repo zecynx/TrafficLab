@@ -14,6 +14,7 @@ interface NavItem {
     | "metrics"
     | "playground"
     | "links"
+    | "trust"
     | "members"
     | "tokens"
     | "audit";
@@ -31,6 +32,13 @@ const NAV_ITEMS: readonly NavItem[] = [
   {
     key: "links",
     to: "/links",
+    roles: ["tenant_admin", "experimenter"],
+  },
+  // Trust reads are open to every member, but the sidebar mirrors the links
+  // page and hides it from viewers; direct `/trust` stays read-only for them.
+  {
+    key: "trust",
+    to: "/trust",
     roles: ["tenant_admin", "experimenter"],
   },
   { key: "members", to: "/admin/members", roles: ["tenant_admin"] },

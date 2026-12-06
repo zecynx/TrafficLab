@@ -16,6 +16,7 @@ import LoginPage from "./pages/LoginPage.vue";
 import MetricsPage from "./pages/MetricsPage.vue";
 import PlaygroundPage from "./pages/PlaygroundPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
+import TrustPage from "./pages/TrustPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
 import AuditPage from "./pages/admin/AuditPage.vue";
@@ -95,6 +96,11 @@ export const routes: RouteRecordRaw[] = [
         path: "links",
         name: "links",
         component: LinksPage,
+      },
+      {
+        path: "trust",
+        name: "trust",
+        component: TrustPage,
       },
       {
         path: "admin/members",
