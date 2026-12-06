@@ -232,6 +232,23 @@ Because step 2 is driven entirely by the catalog, a new action needs no change i
 - Revoke a leaked token immediately in `/admin/tokens`; revocation takes effect on the next request.
 - The server does not add a second permission model: every authorization decision remains the Worker's.
 
+## Publishing
+
+This package is publish-ready for npm but is **not** published automatically.
+Maintainers publish it manually after a green build and test run:
+
+```bash
+pnpm --filter @trafficlab/mcp build
+(cd packages/mcp && npm publish)
+```
+
+- `private` is removed and `publishConfig.access` is `public`, required for the
+  `@trafficlab` scope.
+- `files` limits the tarball to `dist/`, `README.md`, and `LICENSE`; the
+  AGPL-3.0 license text ships with the package.
+- Run `npm pack --dry-run` in `packages/mcp` before publishing to review the
+  file list.
+
 ## Development
 
 ```bash

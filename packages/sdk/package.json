@@ -1,9 +1,14 @@
 {
   "name": "@trafficlab/sdk",
   "version": "0.1.0",
-  "private": true,
+  "description": "Zero-dependency TrafficLab bucketing SDK for local assignment, event tracking, and config polling.",
+  "license": "AGPL-3.0",
+  "repository": {
+    "type": "git",
+    "url": "git@github.com:zecynx/TrafficLab.git",
+    "directory": "packages/sdk"
+  },
   "type": "module",
-  "description": "Zero-dependency TrafficLab bucketing SDK for local assignment.",
   "engines": {
     "node": ">=20"
   },
@@ -16,8 +21,12 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc",
     "test": "vitest run"

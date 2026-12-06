@@ -1,14 +1,24 @@
 {
   "name": "@trafficlab/mcp",
   "version": "0.1.0",
-  "private": true,
+  "description": "Model Context Protocol stdio server that exposes the TrafficLab action catalog as MCP tools.",
+  "license": "AGPL-3.0",
+  "repository": {
+    "type": "git",
+    "url": "git@github.com:zecynx/TrafficLab.git",
+    "directory": "packages/mcp"
+  },
   "type": "module",
   "bin": {
     "trafficlab-mcp": "dist/index.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   },
