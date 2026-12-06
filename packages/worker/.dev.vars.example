@@ -1,0 +1,8 @@
+# Local development secrets. Copy this file to `.dev.vars` (git-ignored).
+# Production values are set with `wrangler secret put` instead of this file.
+
+# AES-256-GCM key used to encrypt sister-project (QueryJudge / CaseLoop) link
+# tokens at rest. Generate one with: openssl rand -hex 32
+# (base64 of 32 bytes, e.g. `openssl rand -base64 32`, is also accepted.)
+# When unset, credential writes fail closed with 503 encryption_not_configured.
+CREDENTIAL_KEY=

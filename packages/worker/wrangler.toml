@@ -2,6 +2,12 @@ name = "trafficlab"
 main = "src/index.ts"
 compatibility_date = "2025-10-01"
 
+# Secrets are not declared as bindings. Set them with `wrangler secret put`
+# in production and via `.dev.vars` locally (see `.dev.vars.example`).
+#   CREDENTIAL_KEY — 32-byte AES-256-GCM key (64 hex or 44 base64 characters)
+#   used to encrypt sister-project link tokens. Credential writes fail closed
+#   with 503 encryption_not_configured when it is unset.
+
 # Local/dev placeholders — replace with the ids from `wrangler d1 create` /
 # `wrangler kv namespace create` when deploying a real instance.
 [[d1_databases]]

@@ -326,3 +326,23 @@ export const trustPolicies = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.action] })],
 );
+
+const linkTypeValues = ["queryjudge", "caseloop"] as const;
+
+export type LinkType = (typeof linkTypeValues)[number];
+
+/**
+ * Sister-project connection per tenant (QueryJudge / CaseLoop). `endpoint` is
+ * the base URL of the remote instance; `tokenCiphertext` holds the token
+ * encrypted with `encryptCredential` (`enc:v1:...`), never plaintext. It is
+ * nullable so a link can be registered before a token is provisioned.
+ */
+export const linkConfigs = sqliteTable("link_configs", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull(),
+  type: text("type", { enum: linkTypeValues }).notNull(),
+  name: text("name").notNull(),
+  endpoint: text("endpoint").notNull(),
+  tokenCiphertext: text("token_ciphertext"),
+  createdAt: createdAt(),
+});
