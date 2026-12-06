@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { ActionError, dispatchAction } from "../actions";
 import { createDb } from "../db/client";
+import { sanitizeError } from "../errors";
 import { requireAuth, type AppEnv } from "../middleware/auth";
 import {
   buildActionCatalog,
@@ -65,9 +66,13 @@ function isActionError(err: unknown): err is ActionError {
 
 /**
  * Mirror the stdio client's `toErrorResult`: domain errors carry their code and
- * HTTP status, timeouts collapse to a stable token, and everything else is a
- * network-style failure. All become `isError: true` tool results, not JSON-RPC
- * protocol errors, so the connection stays usable.
+ * HTTP status, timeouts collapse to a stable token, and anything else is an
+ * unexpected internal fault. Handlers run in-process here, so a raw
+ * `network_error` would only mislabel the fault and leak internals (for example
+ * Drizzle SQL and bind params) to the token holder. Sanitize the log like the
+ * REST `onError` does and hand the client a stable generic token. All become
+ * `isError: true` tool results, not JSON-RPC protocol errors, so the connection
+ * stays usable.
  */
 function toErrorResult(err: unknown): ToolResult {
   if (isActionError(err)) {
@@ -82,8 +87,8 @@ function toErrorResult(err: unknown): ToolResult {
     return errorResult("error: timeout");
   }
 
-  const message = err instanceof Error ? err.message : String(err);
-  return errorResult(`error: network_error: ${message}`);
+  console.error(sanitizeError(err));
+  return errorResult("error: internal_server_error");
 }
 
 function errorResult(text: string): ToolResult {

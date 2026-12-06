@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb } from "../src/db/client";
 import {
   apiTokens,
@@ -260,5 +260,43 @@ describe("POST /api/mcp", () => {
 
     const body = (await res.json()) as JsonRpcResponse;
     expect(body.error?.code).toBe(-32601);
+  });
+
+  it("tools/call hides an unexpected internal fault behind a generic error", async () => {
+    // Force a DB fault: with the table gone, layer.list throws a
+    // DrizzleQueryError whose message carries the SQL text (and bind params in
+    // the wrapped cause). The hosted transport must not hand that to the token
+    // holder the way the REST surface already refuses to.
+    await env.DB.prepare("DROP TABLE layers").run();
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await rpc(token, "tools/call", {
+        name: "layer_list",
+        arguments: {},
+      });
+      expect(res.status).toBe(200);
+
+      const body = (await res.json()) as JsonRpcResponse;
+      expect(body.result?.isError).toBe(true);
+      const text = firstText(body.result!);
+      expect(text).toBe("error: internal_server_error");
+      expect(text).not.toContain("layers");
+      expect(text).not.toContain("select");
+
+      // Operators still get the sanitized failure in the logs.
+      const logged = errorSpy.mock.calls
+        .map((call) =>
+          call
+            .map((arg) =>
+              typeof arg === "string" ? arg : JSON.stringify(arg),
+            )
+            .join(" "),
+        )
+        .join("\n");
+      expect(logged).toContain("layers");
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
