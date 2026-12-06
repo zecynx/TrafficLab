@@ -102,7 +102,7 @@ Requires human confirmation (trust policy): calls via API token are rejected wit
 
 The input schema is the action's zod input schema, converted to JSON Schema by the Worker; MCP forwards it verbatim.
 
-The current M5 registry yields 44 tools (the three `token.*` actions are session-only):
+The current registry yields 45 tools (the three `token.*` actions are session-only):
 
 | Tool | Action | Trust | Purpose |
 | --- | --- | --- | --- |
@@ -131,6 +131,7 @@ The current M5 registry yields 44 tools (the three `token.*` actions are session
 | `experiment_qj_configure` | `experiment.qj.configure` | confirm | Configure QueryJudge for an experiment. |
 | `experiment_sb_configure` | `experiment.sb.configure` | confirm | Enable or disable the CaseLoop block. |
 | `link_qjLaunch` | `link.qjLaunch` | confirm | Launch one QueryJudge round per variant. |
+| `link_qjFail` | `link.qjFail` | confirm | Force-fail an experiment's non-terminal QueryJudge tracking rows (escape hatch). |
 | `metric_create` | `metric.create` | confirm | Create a metric definition. |
 | `metric_list` | `metric.list` | auto | List metric definitions. |
 | `metric_get` | `metric.get` | auto | Get one metric and its experiment links. |

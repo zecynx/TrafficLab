@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M5）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /api/events` 别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。M4 交付统计报告：主指标 uplift 与显著性（z 检验 / Welch t）、SRM、guardrail 判定与建议结论（`report.get` 实时计算）、报告快照刷新（`report.refresh` + Cron 每 30 分钟）、按动作的信任策略（`trust.get` / `trust.set`），以及实验详情报告区与列表告警徽标。M5 交付姐妹项目联动：QueryJudge / CaseLoop 连接器（token AES-256-GCM 加密落库、输出恒脱敏、`CREDENTIAL_KEY` 缺失时 fail-closed）、QueryJudge 逐变体测评编排（`link.qjLaunch` 建轮次 → 导共享查询集与逐变体结果集 → 启动）、轮次追踪与 Cron 每 30 分钟状态同步（`23,53 * * * *`）、`report.get` 的 `qj` 指标区块与 `sb` 合同降级区块、`/links` 连接设置页与实验详情联动区；CaseLoop 逐变体 badcase 对比因对方尚无 variant 标签字段按合同降级隐藏（缺口已记入 CaseLoop backlog）。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M6）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /api/events` 别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。M4 交付统计报告：主指标 uplift 与显著性（z 检验 / Welch t）、SRM、guardrail 判定与建议结论（`report.get` 实时计算）、报告快照刷新（`report.refresh` + Cron 每 30 分钟）、按动作的信任策略（`trust.get` / `trust.set`），以及实验详情报告区与列表告警徽标。M5 交付姐妹项目联动：QueryJudge / CaseLoop 连接器（token AES-256-GCM 加密落库、输出恒脱敏、`CREDENTIAL_KEY` 缺失时 fail-closed）、QueryJudge 逐变体测评编排（`link.qjLaunch` 建轮次 → 导共享查询集与逐变体结果集 → 启动）、轮次追踪与 Cron 每 30 分钟状态同步（`23,53 * * * *`）、`report.get` 的 `qj` 指标区块与 `sb` 合同降级区块、`/links` 连接设置页与实验详情联动区；CaseLoop 逐变体 badcase 对比因对方尚无 variant 标签字段按合同降级隐藏（缺口已记入 CaseLoop backlog）。M6 交付发布打磨：信任策略全量强制执行（dispatch 层对 token 身份生效，`confirm` 动作返回 `403 trust_requires_human`，cookie 会话不受影响；`trust.set` 自身默认 `confirm`，需人类会话先放宽；新增 `/trust` 设置页）、托管 MCP HTTP 传输（`POST /api/mcp`，JSON-RPC 子集，Bearer 鉴权，与 stdio 同源）、SDK 事件上报（`track` 自动补归属）与配置轮询（`startPolling`）、`@trafficlab/sdk` / `@trafficlab/mcp` npm 发布就绪；并修复实验状态迁移与配置版本竞态，补齐事件入队 128 KiB 守卫、`link.qjFail` 逃生口与 QJ 配置原子写入。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 详细设计见 [docs/2026-12-05-traffic-lab-design.md](docs/2026-12-05-traffic-lab-design.md)。
 
@@ -29,9 +29,11 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | 分层 / 实验 / 分组管理 | M2 已交付 | `/layers`、`/experiments`；CRUD + `draft → running → paused → concluded → archived` 状态机与配置版本 |
 | 分桶规范 + 测试向量 | M2 已交付 | [docs/bucketing-spec.md](docs/bucketing-spec.md)、[bucketing-vectors/v1.json](bucketing-vectors/v1.json) |
 | Assignment API | M2 已交付 | `assignment.assign`（单批 ≤500 个 unit）/ `assignment.config`（SDK 配置包） |
-| TypeScript SDK | M2 已交付 | `@trafficlab/sdk`（`packages/sdk`），拉取配置后本地分桶、零运行时依赖 |
+| TypeScript SDK | M2 已交付；M6 打磨 | `@trafficlab/sdk`（`packages/sdk`），拉取配置后本地分桶、零运行时依赖；M6 增 `track` 事件上报与 `startPolling` 配置轮询 |
 | 分配 Playground | M2 已交付 | `/playground`：粘贴 unit_id，批量预览桶号/实验/变体/payload |
-| MCP server | M2 已交付（骨架） | `@trafficlab/mcp`（`packages/mcp`），启动时从动作目录动态生成工具 |
+| MCP server | M2 已交付；M6 托管 HTTP | `@trafficlab/mcp`（`packages/mcp`）stdio server + Worker 托管 `POST /api/mcp`；工具从动作目录动态生成 |
+| SDK 事件上报与轮询 | M6 已交付 | `track` 按 `unitId` 自动补 `variant_id` / `config_version`、行级容错；`startPolling` 定时刷新配置 |
+| npm 发布就绪 | M6 已交付 | `@trafficlab/sdk` / `@trafficlab/mcp` 已移除 `private`、`publishConfig.access = "public"`；发布由维护者手动执行 |
 | 事件管线 | M3 已交付 | `event.ingest`（单批 ≤500，行级容错）/ `POST /api/events` 别名 → Queue `event-ingest` 消费（`event_id` 去重、归属解析、UTC 日粒度 rollup） |
 | 指标定义与挂载 | M3 已交付 | `metric.*`；rate / count / mean 三种口径、方向与 guardrail；实验级挂载且恰好一个主指标（`/metrics`、实验详情指标区） |
 | 聚合回传 | M3 已交付 | `event.backfill`（单批 ≤1000 行）；同 `batch_id` 覆盖写，重算重发不双计 |
@@ -39,7 +41,7 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | 去重清理 | M3 已交付 | Cron `37 3 * * *` 每天清理 7 天前的 `event_dedup` 行，并写系统审计 |
 | 统计报告 | M4 已交付 | `report.get` 实时计算逐变体 uplift/显著性、SRM、guardrail 与建议结论；实验详情报告区展示，列表页显示 SRM/护栏告警徽标 |
 | 报告刷新 | M4 已交付 | `report.refresh` 手动刷新 + Cron `13,43 * * * *` 每 30 分钟刷新 running 实验快照；v1 每实验只保留最新一条快照 |
-| 信任策略 | M4 已交付 | `trust.get` / `trust.set` 逐动作 `auto` / `confirm`；v1 仅 Cron 的 `report.refresh` 按策略强制，其余动作暂作元数据（M6 enforcement） |
+| 信任策略 | M6 已交付（M4 引入） | `trust.get` / `trust.set` 逐动作 `auto` / `confirm`；token 调用 `confirm` 动作返回 `403 trust_requires_human`（cookie 会话不受影响）；`/trust` 设置页 |
 | 姐妹项目连接器 | M5 已交付 | `link.create` / `link.list` / `link.get` / `link.update` / `link.delete` / `link.test`（`/links`）；endpoint + token，AES-256-GCM 加密落库、输出恒脱敏、`CREDENTIAL_KEY` 缺失时 fail-closed |
 | QueryJudge 联动 | M5 已交付 | `experiment.qj.configure` + `link.qjLaunch` 逐变体建轮次 / 导共享查询集 / 导结果集 / 启动；Cron `23,53 * * * *` 同步轮次并拉 NDCG@10，`report.get` 的 `qj` 区块与实验详情联动区展示 |
 | CaseLoop 联动 | M5 合同降级 | 连接与 `link.test` 可用；逐变体 badcase 对比因 CaseLoop 缺 variant 标签字段降级隐藏（`sb: { enabled: false, reason: "caseloop_pending_variant_tag" }`），待对方 backlog 补齐后启用 |
@@ -54,13 +56,13 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
   description: "...",              // 供 MCP / Agent 阅读
   input: z.object({ ... }),        // zod schema，同时用于校验与工具参数
   permission: { kind: "role", roles: [...] },
-  trustDefault: "auto" | "confirm",// M4 信任策略元数据（v1 仅 report.refresh 强制）
+  trustDefault: "auto" | "confirm",// 内建默认；M6 起 token 调 confirm 动作返回 403 trust_requires_human
   audit: { entity: "membership" },
   handler: async (ctx, input) => { ... },
 }
 ```
 
-任何状态变更都必须经过 `dispatchAction`（`packages/worker/src/actions/dispatch.ts`），顺序固定为 **Actor 解析 → zod 校验 → 权限 → handler → 审计**。路由层不允许绕过命令层直接写库：
+任何状态变更都必须经过 `dispatchAction`（`packages/worker/src/actions/dispatch.ts`），顺序固定为 **Actor 解析 → zod 校验 → 权限 → 信任门禁 → handler → 审计**。路由层不允许绕过命令层直接写库：
 
 ```
 Web UI (Vue) ─┐
@@ -68,6 +70,7 @@ Web UI (Vue) ─┐
 MCP server ───┘         （同一动作契约）              │
                                                       ├─ zod 校验
                                                       ├─ 权限（角色 / token）
+                                                      ├─ 信任门禁（token + confirm → 403）
                                                       └─ 审计（append-only、脱敏）
 ```
 
@@ -76,17 +79,17 @@ MCP server ───┘         （同一动作契约）              │
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
 - **认证**：登录会话存 KV（`tl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`tl_…`，只存哈希，每人上限 20 个有效 token，已撤销的不计入）。
 - **姐妹项目凭据**：link token 以 AES-256-GCM 加密落库（`enc:v1:<base64(iv)>:<base64(ct+tag)>`），API 永不返回 token 或密文（只给 `has_token`）；解密只在内存中进行，明文不落库、不进日志与错误消息。主密钥 `CREDENTIAL_KEY` 未配置时，带 token 的写入返回 `503 encryption_not_configured`（fail-closed），不带 token 的连接仍可创建。
-- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`；M3 增加 `metric.create` / `metric.list` / `metric.get` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach` 与 `event.ingest` / `event.backfill` / `event.setWebhook` / `event.getWebhook`；M4 增加 `report.get` / `report.refresh` 与 `trust.get` / `trust.set`；M5 增加 `link.create` / `link.list` / `link.get` / `link.update` / `link.delete` / `link.test`、`experiment.qj.configure` / `experiment.sb.configure` 与 `link.qjLaunch`。
-- **异步管线**：`event.ingest` 只做行级校验并把有效行投递到 Queue，不直接写 rollup；Queue consumer（`packages/worker/src/queues/event-ingest.ts`）负责去重、归属与聚合，Cron（`packages/worker/src/cron/cleanup.ts`）负责过期去重记录清理，另一个 Cron（`packages/worker/src/cron/report-refresh.ts`）每 30 分钟刷新 running 实验的报告快照；`packages/worker/src/cron/qj-sync.ts` 每 30 分钟（:23 / :53）推进 QueryJudge 轮次追踪并拉取完结指标。`POST /api/events` 是 `event.ingest` 的薄别名，校验、权限、审计与响应完全一致。
+- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`；M3 增加 `metric.create` / `metric.list` / `metric.get` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach` 与 `event.ingest` / `event.backfill` / `event.setWebhook` / `event.getWebhook`；M4 增加 `report.get` / `report.refresh` 与 `trust.get` / `trust.set`；M5 增加 `link.create` / `link.list` / `link.get` / `link.update` / `link.delete` / `link.test`、`experiment.qj.configure` / `experiment.sb.configure` 与 `link.qjLaunch`；M6 增加 `link.qjFail`（把在途 QJ 追踪行强制标为失败）。
+- **异步管线**：`event.ingest` 只做行级校验并把有效行投递到 Queue，不直接写 rollup；Queue consumer（`packages/worker/src/queues/event-ingest.ts`）负责去重、归属与聚合，Cron（`packages/worker/src/cron/cleanup.ts`）负责过期去重记录清理，另一个 Cron（`packages/worker/src/cron/report-refresh.ts`）每 30 分钟刷新 running 实验的报告快照；`packages/worker/src/cron/qj-sync.ts` 每 30 分钟（:23 / :53）推进 QueryJudge 轮次追踪并拉取完结指标。`POST /api/events` 是 `event.ingest` 的薄别名，校验、权限、审计与响应完全一致。`event.ingest` 在投递前按 JSON 序列化后的 UTF-8 字节估算消息大小，超过 Cloudflare Queues 的 128 KiB 上限时该批有效行计入 `invalid`（reason 为 `message_too_large`），不会入队。
 
 仓库结构：
 
 | 路径 | 职责 |
 | --- | --- |
 | `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、事件 Queue 消费者、统计报告计算、姐妹项目连接器与 QueryJudge 编排，以及 Cron（去重清理 / 报告快照 / QJ 轮次同步） |
-| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验与统计报告、指标库、分配 Playground、连接设置页（`/links`）与实验联动区 |
-| `packages/sdk` | `@trafficlab/sdk`：零运行时依赖的 TypeScript 本地分桶 SDK |
-| `packages/mcp` | `@trafficlab/mcp`：stdio MCP server，启动时从动作目录生成工具 |
+| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验与统计报告、指标库、分配 Playground、连接设置页（`/links`）、信任策略页（`/trust`）与实验联动区 |
+| `packages/sdk` | `@trafficlab/sdk`：零运行时依赖的 TypeScript 本地分桶、事件上报与配置轮询 SDK |
+| `packages/mcp` | `@trafficlab/mcp`：stdio MCP server，启动时从动作目录生成工具；Worker 另提供同源的托管 `POST /api/mcp` |
 | `bucketing-vectors` | 冻结的跨语言测试向量（`v1.json`，100 组） |
 | `docs` | 设计文档、分桶规范、实施计划与姐妹项目集成 spike（`docs/spikes/`） |
 
@@ -235,7 +238,7 @@ curl -sS https://trafficlab.example.com/api/actions/assignment.assign \
 
 ### SDK（TypeScript）
 
-包位于 `packages/sdk`，包名 `@trafficlab/sdk`，`dependencies` 为空；构建后输出 ESM 与 `.d.ts`。当前它是 workspace 私有包（`private: true`），尚未发布到 npm，可直接从 workspace 引用或使用 `dist/` 产物。
+包位于 `packages/sdk`，包名 `@trafficlab/sdk`，`dependencies` 为空；构建后输出 ESM 与 `.d.ts`。包已为 npm 发布就绪（`private` 已移除、`publishConfig.access = "public"`、`files` 只声明 `dist` 与 `LICENSE`），但仓库与 CI 不会自动发布；维护者手动 `npm publish` 前可直接从 workspace 引用或使用 `dist/` 产物。发布细节见 [packages/sdk/README.md](packages/sdk/README.md)。
 
 ```bash
 pnpm --filter @trafficlab/sdk build   # 输出 packages/sdk/dist/
@@ -265,16 +268,45 @@ if (assignment !== null) {
 
 // 批量解析，保持输入顺序，未命中项为 null。
 const batch = await trafficlab.getAssignments(["user-1", "user-2", "user-3"]);
+
+// 上报事件：track 按 unitId 自动补 variant_id / config_version。
+const tracked = await trafficlab.track([
+  { experimentId: "<experiment-id>", event: "exposure", unitId: "user-42" },
+  {
+    experimentId: "<experiment-id>",
+    event: "purchase",
+    unitId: "user-42",
+    props: { value: 128 },
+  },
+]);
+console.log(tracked.accepted, tracked.invalid);
+
+// 每 30 秒自动刷新配置；调用返回的函数停止轮询。
+const stopPolling = trafficlab.startPolling(30_000);
 ```
 
 `getAssignment` / `getAssignments` 在桶未命中任何 running 实验、`unallocated = "none"` 且无分组覆盖、或 `unallocated = "control"` 但没有对照分组时返回 `null`，调用方统一按「不在实验中」处理。未成功执行 `refreshConfig()` 就读取分配会抛 `config_not_loaded`；刷新失败（网络、非 2xx、超时、响应非法）不会覆盖上一份成功配置。
 
-**`refreshConfig` 轮询建议**
+**事件上报（`track`）**
 
-- 进程/服务启动时调用一次，之后每 **30–60 秒**刷新一次，或订阅配置变更事件后主动刷新。
-- 每个 layer 复用一个客户端实例，避免每个请求都拉配置。
-- 刷新失败保留旧配置并继续服务，下一轮重试即可，不要因此拒绝业务流量。
-- `token` 只应存在于服务端环境变量，不要打包进浏览器代码。
+```ts
+const result: TrackResult = await trafficlab.track([
+  { experimentId: "<experiment-id>", event: "exposure", unitId: "user-42" },
+]);
+// → { accepted, invalid, invalid_samples }
+```
+
+- `unitId` 必填且非空：任一条缺失或为空串时，在发出请求前抛 `invalid_unit_id`（`event.ingest` 会拒绝缺少 `unit_id` 的行）。
+- 命中本 layer 的 running 实验且归属实验与 `experimentId` 一致时，自动填入变体 key（`variant_id`）与该实验的当前 `config_version`；未命中或不一致时归属字段缺省，不会借用其它实验的变体。
+- 空数组直接返回 `{ accepted: 0, invalid: 0, invalid_samples: [] }`，不发请求。服务端逐行容错的结果原样返回，调用方应检查 `invalid` 与 `invalid_samples`。
+- 错误：未成功 `refreshConfig()` → `config_not_loaded`；非 2xx → `track_failed: HTTP <status>`；网络/超时 → `network_error`。请求超时与配置刷新共用 `timeoutMs`。
+- v1 的 `track` 不暴露 `event_id` 与逐事件时间戳：同一批事件共用发送时的 `ts = Date.now()`。需要自定义 `ts` 或端到端幂等对账时，请直接调用 `event.ingest`。
+
+**配置轮询（`startPolling`）**
+
+`startPolling(intervalMs)` 每隔 `intervalMs` 毫秒自动调用一次 `refreshConfig()`，并返回停止函数。某一轮刷新失败不会 reject，也不会清空配置；上一轮尚未完成时跳过本轮，不会并发堆叠；再次调用会替换旧定时器，旧停止函数不会误停新定时器。
+
+轮询建议：进程/服务启动时调用一次 `refreshConfig()`，之后用 `startPolling(30_000)`–`startPolling(60_000)` 自动刷新；每个 layer 复用一个客户端实例；刷新失败保留旧配置并继续服务，下一轮重试即可，不要因此拒绝业务流量；`token` 只应存在于服务端环境变量，不要打包进浏览器代码。
 
 **一致性承诺**：SDK 是独立实现（不 import Worker 代码），但哈希、区间、`unallocated` 与 `null` 语义逐条对齐 [docs/bucketing-spec.md](docs/bucketing-spec.md)，并在测试中逐行校验 [bucketing-vectors/v1.json](bucketing-vectors/v1.json) 的 100 条向量。更多细节见 [packages/sdk/README.md](packages/sdk/README.md)。
 
@@ -293,14 +325,14 @@ const batch = await trafficlab.getAssignments(["user-1", "user-2", "user-3"]);
 | --- | --- | --- | --- |
 | `unit_id` | string | 是 | 分桶单元 id，例如 `user-42` |
 | `experiment_id` | string | 是 | 实验 id；必须属于当前租户，否则该行记为 `unknown_experiment` |
-| `variant_id` | string | 否 | **变体 key**（不是变体名称或数据库 id），即 assignment API 返回的 `variant_key` / SDK 返回的 `variantKey`；SDK 调用方需把 camelCase 的 `variantKey` / `configVersion` 映射到事件负载的 snake_case 字段。缺省或与本实验变体不匹配时，消费端按分桶规范现算归属 |
+| `variant_id` | string | 否 | **变体 key**（不是变体名称或数据库 id），即 assignment API 返回的 `variant_key` / SDK 返回的 `variantKey`。SDK 的 `track` 会自动填入；直接使用 assignment API 的接入方需自行把 camelCase 映射为事件负载的 snake_case 字段。缺省或与本实验变体不匹配时，消费端按分桶规范现算归属 |
 | `config_version` | integer ≥ 0 | 否 | 上报时使用的配置版本；随事件透传，v1 的 rollup 不按版本切片 |
 | `event_id` | string | 否 | 幂等键；携带时在 7 天去重窗口内同一 id 只计一次 |
 | `event_name` | string | 是 | 事件名，例如 `exposure`、`click`、`purchase` |
 | `ts` | integer > 0 | 是 | Unix **毫秒**时间戳；聚合日按 UTC 切分 |
 | `props` | object | 否 | 自定义负载；`mean` 指标从中读取数值（默认 `props.value`） |
 
-**`variant_id` / 归属语义**：显式 `variant_id` 命中本实验的变体 key 时直接采信（即使实验不是 `running`，例如已 `paused`，只要该 key 仍存在）；缺省或不匹配时，consumer 用 `hash(unit_id + ":" + layer_id + ":" + salt)` 对**当前 live 配置**现算归属，且只有 `status = "running"` 的实验参与现算。现算基于当前配置而非上报时的 `config_version`，配置漂移会造成归属偏差，因此建议上报方始终携带 assignment 返回的归属信息：assignment API 的 `variant_key` / SDK 的 `variantKey`（配置版本 `config_version` / `configVersion`），SDK 调用方需将其映射到事件负载的 snake_case 字段。
+**`variant_id` / 归属语义**：显式 `variant_id` 命中本实验的变体 key 时直接采信（即使实验不是 `running`，例如已 `paused`，只要该 key 仍存在）；缺省或不匹配时，consumer 用 `hash(unit_id + ":" + layer_id + ":" + salt)` 对**当前 live 配置**现算归属，且只有 `status = "running"` 的实验参与现算。现算基于当前配置而非上报时的 `config_version`，配置漂移会造成归属偏差，因此建议上报方始终携带 assignment 返回的归属信息：SDK 的 `track` 会自动填 `variant_id` / `config_version`；直接使用 assignment API 的接入方应把 `variant_key` / `configVersion` 映射为事件负载的 snake_case 字段。
 
 **`event_id` 去重与 at-most-once after claim**：携带 `event_id` 时，consumer 先用 `INSERT OR IGNORE ... RETURNING` 在 `event_dedup` 中「先到先得」地认领 id（按 chunk 分批执行），重复投递的同 id 事件会被跳过而不重复计数。认领发生在聚合之前且不随失败回滚：**已 claim 的 id 在 7 天去重窗口内不再聚合；未 claim 的 id 与无 `event_id` 的事件在 retry 时仍会被处理。** 若失败发生在分批认领中途，尚未 claim 的 chunk 在 retry 时仍可认领；若某条消息的 id 已全部 claim 后聚合写入失败，这些 id 在去重窗口内不会被补算，retry 也不会重新聚合它们（同一消息中未带 `event_id` 的事件仍会重算）。因此链路在「认领之后」是 at-most-once，而不是 at-least-once。需要更强投递保证时，请在业务侧以 `event_id` 做端到端对账，并对确认缺失的聚合用 `event.backfill` 补齐。未携带 `event_id` 的事件在极端重试场景下可能被重复计数（at-least-once）；去重窗口为 7 天，由 Cron 清理。
 
@@ -343,7 +375,7 @@ curl -sS https://trafficlab.example.com/api/events \
 }
 ```
 
-行级错误码：`invalid_event`、`missing_unit_id`、`missing_experiment_id`、`missing_event_name`、`invalid_ts`、`invalid_variant_id`、`invalid_config_version`、`invalid_event_id`、`invalid_props`、`unknown_experiment`。批次信封本身（空数组、超过 500 条、缺 `events`）返回 `400 invalid_params`；全无效批次返回 200、`accepted = 0`，且不投递 Queue。
+行级错误码：`invalid_event`、`missing_unit_id`、`missing_experiment_id`、`missing_event_name`、`invalid_ts`、`invalid_variant_id`、`invalid_config_version`、`invalid_event_id`、`invalid_props`、`unknown_experiment`、`message_too_large`（整条 Queue 消息超过 128 KiB，该批有效行全部计入 invalid 且不投递）。批次信封本身（空数组、超过 500 条、缺 `events`）返回 `400 invalid_params`；全无效批次返回 200、`accepted = 0`，且不投递 Queue。
 
 ### 聚合回传
 
@@ -580,34 +612,41 @@ curl -sS https://trafficlab.example.com/api/actions/report.get \
 
 #### 信任策略
 
-信任策略按动作配置 `auto` / `confirm`，默认值即配置。租户可用 `trust.set` 覆盖默认值，`trust.get` 读取合并后的生效映射。
+信任策略按动作配置 `auto` / `confirm`：`auto` 可直接执行，`confirm` 表示必须由人类在已登录的浏览器会话中执行。每个动作注册时声明内建 `trustDefault`；租户可在 `/trust` 页（`trust.get` / `trust.set`）覆盖，覆盖优先于内建默认。**M6 起全量强制执行，不再只是元数据。**
 
-| 动作 | 默认 |
+**执行语义**
+
+- `dispatchAction` 在权限检查之后、handler 之前执行信任门禁。只有 **Bearer API token** 身份会命中：token 调用的生效模式为 `confirm` 时返回 `403 trust_requires_human`；cookie 会话（人类）不受信任门禁影响，仍只受角色权限约束。
+- 判定规则：租户覆盖优先，否则动作内建默认。写入后立即对未来请求生效；`trust.set` 的 `mode` 只能是 `auto` / `confirm`，`action` 必须是动作目录中已注册的动作名，未知动作返回 `400 invalid_params`，不会写入无效策略。
+- `trust.set` 自身默认 `confirm`：token 不能放宽约束自己的门禁。若租户确实要允许 Agent/自动化管理信任策略，需先由 `tenant_admin` 在浏览器会话中把 `trust.set` 设为 `auto`，之后 token 才能修改其他动作。
+- `report.refresh` 的 `confirm` 同时影响 Cron：Cron 会跳过该租户的定时快照刷新。实时 `report.get` 不受影响，界面中的手动刷新由人类会话执行。
+
+**默认值**
+
+| 模式 | 动作 |
 | --- | --- |
-| `report.refresh` | `auto` |
-| `assignment.assign` | `auto` |
-| `experiment.conclude` | `confirm` |
-| `experiment.start` | `confirm` |
-| `experiment.pause` | `confirm` |
-| `experiment.resume` | `confirm` |
-| `experiment.archive` | `confirm` |
+| `auto` | `assignment.config`、`assignment.assign`、`event.ingest`、`event.backfill`、`event.getWebhook`、`layer.list` / `layer.get`、`experiment.list` / `experiment.get`、`metric.list` / `metric.get`、`link.list` / `link.get` / `link.test`、`member.list`、`report.get` / `report.refresh`、`trust.get`、`token.list` |
+| `confirm` | `layer.create` / `layer.delete`、`experiment.create` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`、`metric.create` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach`、`event.setWebhook`、`link.create` / `link.update` / `link.delete`、`experiment.qj.configure` / `experiment.sb.configure`、`link.qjLaunch` / `link.qjFail`、`member.invite` / `member.resetPassword` / `member.disable`、`token.create` / `token.revoke`、`trust.set` |
 
 ```bash
-# 任意已认证成员读取生效映射
+# 任意已认证成员读取信任映射（auto，token 也可调用）
 curl -sS https://trafficlab.example.com/api/actions/trust.get \
   -H "Authorization: Bearer tl_..." \
   -H "Content-Type: application/json" -d '{}'
-# → { "policies": { "report.refresh": "auto", "experiment.start": "confirm", ... } }
+# → { "policies": { "report.refresh": "auto", "assignment.assign": "auto", "experiment.conclude": "confirm", ... } }
 
-# 仅 tenant_admin：覆盖单个动作
+# 仅 tenant_admin；trust.set 默认 confirm，浏览器会话可直接执行
 curl -sS https://trafficlab.example.com/api/actions/trust.set \
-  -H "Authorization: Bearer tl_..." \
+  -H "Cookie: tl_session=<session>" \
   -H "Content-Type: application/json" \
   -d '{"action":"report.refresh","mode":"confirm"}'
 # → { "ok": true }
+
+# 未放宽 trust.set 时，token 身份会被门禁拒绝：
+# → 403 { "error": "trust_requires_human" }
 ```
 
-`trust.set` 的 `mode` 只能是 `auto` / `confirm`，`action` 必须是动作目录中已注册的动作名（默认映射是其子集）；未知动作返回 `400 invalid_params`，不会写入无效策略。写入后立即对未来请求生效。**v1 只有 `report.refresh` 会真正读取该策略**：设为 `confirm` 时，Cron 会跳过该租户的定时快照刷新（手动刷新不受影响）；其余动作的映射目前仅作为元数据暴露给 MCP / Agent 与后续里程碑，不会改变动作行为——全量 enforcement 属 M6 backlog。
+`trust.get` 返回固定的公共默认集合（`report.refresh`、`assignment.assign`、`experiment.conclude` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.archive`）与租户覆盖的合并结果，不展开目录中的全部动作。要查看任意动作在当前租户的最终模式，读取 `GET /api/actions-catalog` 的 `trustDefault` 与 `requiresHuman`（`/trust` 页即同时读取两者）；`trust.set` 可为任意已注册动作写入覆盖。
 
 ### QueryJudge 联动
 
@@ -689,6 +728,7 @@ curl -sS https://trafficlab.example.com/api/actions/link.qjLaunch \
 - 实验必须是 `running` 或 `paused`，否则 `409 invalid_status`。
 - 必须已启用 QJ 联动、已绑定有 token 的连接、且每个变体都有非空结果集，否则 `409 qj_not_configured`。
 - 已有非终态追踪行（`creating` / `rating`）时返回 `409 launch_in_progress`，不会重复建轮次。
+- **强制失败逃生口（`link.qjFail`）**：QJ 长停机、凭据丢失等导致追踪行长期卡在非终态时，`tenant_admin` / `experimenter` 可调用 `link.qjFail`（入参 `{ "experiment_id": "..." }`）把该实验全部 `creating` / `rating` 行置为 `failed`（`error = operator_force_fail`），恢复后续 launch。终态行（`done` / `failed`）不受影响，重复调用返回 `{ "failed": 0 }`。**仅在确认没有 `link.qjLaunch` 在途时使用**：它与正在执行的 launch 存在窄竞态，可能把刚写入的 `rating` 行判为失败。
 - `batch = 该实验历史最大 batch + 1`。共享查询集在循环前导入一次，随后每个变体建一个 QJ 轮次（名称形如 `<实验名> · <variant_key> · batch <n>`）、导入该变体的结果集并启动轮次。
 - **共享查询集每次发起只导入一次**（建任何轮次之前）。只有导入数为 0 且无重复命中（`imported=0` 且 `duplicates=0`），或 `skipped` / `invalid` 非零时才视为失败，返回 `502 qj_error`，不会留下半截批次；QJ 对库内已有内容去重，重复发起返回 `{imported:0, duplicates:N}` 属正常。
 - **单个变体失败不会中止整批**：该变体的追踪行标记为 `failed` 并记录错误摘要，其余变体继续。结果集导入返回的 `pairs_created=0`、`queries_unmatched` 非零或 `invalid_rows`（兼容旧键 `queries_invalid` / `invalid`）非零会视为该变体失败并把计数写进摘要，避免静默跑出残缺轮次。
@@ -762,7 +802,7 @@ curl -sS https://trafficlab.example.com/api/actions/experiment.sb.configure \
 
 ### MCP
 
-`packages/mcp` 提供 stdio MCP server（包名 `@trafficlab/mcp`），把 TrafficLab 命令层暴露给 Claude Code、Cursor、Codex 等 Agent。它不重写业务逻辑、不绕过权限：所有请求带 API token 转发给 Worker，角色检查、租户隔离、zod 校验与审计仍在 Worker 执行。
+`packages/mcp` 提供 stdio MCP server（包名 `@trafficlab/mcp`），把 TrafficLab 命令层暴露给 Claude Code、Cursor、Codex 等 Agent；Worker 另提供同一工具集的托管 HTTP 端点 `POST /api/mcp`。它不重写业务逻辑、不绕过权限：所有请求带 API token 转发/派发到命令层，角色检查、租户隔离、zod 校验、信任门禁与审计仍在 Worker 执行。
 
 **三步接入**
 
@@ -806,9 +846,29 @@ args = ["-y", "@trafficlab/mcp"]
 env = { TRAFFICLAB_BASE_URL = "https://trafficlab.example.com", TRAFFICLAB_API_TOKEN = "<your-token>", TRAFFICLAB_TIMEOUT_MS = "10000" }
 ```
 
-> 当前 `@trafficlab/mcp` 也是 workspace 私有包（`private: true`），尚未发布到 npm。本地联调先执行 `pnpm --filter @trafficlab/mcp build`，再把上面的 `npx -y @trafficlab/mcp` 换成 `node /path/to/TrafficLab/packages/mcp/dist/index.js`；发布到 npm 后 `npx` 命令即可直接使用。
+> `@trafficlab/mcp` 已为 npm 发布就绪（`private` 已移除、`publishConfig.access = "public"`、`files` 只声明 `dist` 与 `LICENSE`），但不会自动发布；维护者手动 `npm publish` 后 `npx` 命令即可直接使用。本地联调先执行 `pnpm --filter @trafficlab/mcp build`，再把上面的 `npx -y @trafficlab/mcp` 换成 `node /path/to/TrafficLab/packages/mcp/dist/index.js`。
 
-**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M4 可直接使用 `layer_list`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign`、`metric_create`、`metric_attach`、`event_ingest`、`event_backfill`、`report_get`、`report_refresh`、`trust_get`、`trust_set` 等工具；M5 增加 `link_list`、`link_get`、`link_create`、`link_update`、`link_delete`、`link_test`、`experiment_qj_configure`、`experiment_sb_configure` 与 `link_qjLaunch`。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
+**托管 HTTP 端点（M6）**
+
+除 stdio 外，Worker 在 `POST /api/mcp` 暴露同一套工具，适合支持远程 HTTP MCP 的客户端，无需本地进程：
+
+- 使用 `Authorization: Bearer <API token>` 与 `Content-Type: application/json`；鉴权、租户隔离与信任门禁同 `/api/actions/:name`。
+- 实现 MCP 需要的 JSON-RPC 2.0 子集：`initialize`、`notifications/initialized`（`202`）、`tools/list`、`tools/call`；仅接受 `POST`，其他方法返回 `405`，没有 SSE 流。
+- 与 stdio 读取同一动作目录：工具名、描述、JSON Schema 与 `confirm` 注记完全一致；session-only 的 `token.*` 同样不暴露。工具执行失败以 `isError: true` 的 tool result 返回（不是 JSON-RPC 协议错误），连接保持可用。
+
+```bash
+curl -sS https://trafficlab.example.com/api/mcp \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1.0.0"}}}'
+
+curl -sS https://trafficlab.example.com/api/mcp \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"layer_list","arguments":{}}}'
+```
+
+**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M4 可直接使用 `layer_list`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign`、`metric_create`、`metric_attach`、`event_ingest`、`event_backfill`、`report_get`、`report_refresh`、`trust_get`、`trust_set` 等工具；M5 增加 `link_list`、`link_get`、`link_create`、`link_update`、`link_delete`、`link_test`、`experiment_qj_configure`、`experiment_sb_configure` 与 `link_qjLaunch`；M6 增加 `link_qjFail`。工具描述会按当前租户的生效信任模式，为 `confirm` 动作追加「Requires human confirmation」注记（来自 catalog 的 `requiresHuman`）；token 调用这些工具会得到 `403 trust_requires_human` 的 `isError` 结果。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
 
 ## 开发与验证
 
@@ -820,7 +880,7 @@ pnpm --filter @trafficlab/sdk build                  # SDK 产物（dist/）
 pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/）
 ```
 
-## 已知限制（M5）
+## 已知限制（M6）
 
 - 报告 v1 每个实验只保留**最新一条**快照，没有历史快照列表；列表页徽标读快照，最多滞后约一个 Cron 周期（30 分钟）。需要最新结论时请以实时 `report.get` 为准。
 - Cron 只刷新 `running` 实验；`paused` / `concluded` / `archived` 实验的快照停留在最后一次运行态，除非手动调用 `report.refresh`。
@@ -828,17 +888,18 @@ pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/
 - 报告不按配置版本切片：rollup 键不含 `config_version`，跨版本数据合并计算，报告只标注当前版本号。
 - SRM 的观测值取自单个规范 exposure 指标（首个挂载、`aggregation` 为 `rate`/`count` 且 `denominator_event` 为 `exposure`）；没有这类指标或没有任何曝光观测时 `available: false`，需先挂载一个以 `exposure` 为分母的指标。
 - guardrail 在 v1 只产生告警与建议结论，不会自动暂停/回滚实验。
-- 信任策略在 v1 只有 Cron 的 `report.refresh` 真正读取（`confirm` → 跳过该租户）；其他动作的 `auto` / `confirm` 映射目前仅作元数据，全量 enforcement 属 M6 backlog。
+- 信任策略由 `tenant_admin` 的浏览器会话管理（`trust.set` 默认 `confirm`）；token 默认不能修改信任策略，需先由人类把 `trust.set` 放宽为 `auto`。`trust.get` 只返回固定公共默认与租户覆盖，完整动作的生效值以 catalog 的 `requiresHuman` 为准。
 - 事件链路在 dedup 认领之后是 **at-most-once**：已认领的 `event_id` 在 7 天去重窗口内不会被重新聚合（即使本次投递后续失败），因此认领后任何失败都会永久花掉该事件；`event_id` 未认领到的事件（包括认领中途失败后的分片）以及未携带 `event_id` 的事件仍会在重试时处理，后者可能 at-least-once 重复计数。需要强对账时请用 `event_id` 在接收侧兜底。
 - `count` 的分母用 `exposure` 事件计数近似曝光 unit 数，同一 unit 多次曝光会重复计数；按 unit 去重的精确口径在 backlog。
 - 原始事件不落 D1；webhook 是 best-effort（10 秒超时、失败仅日志、不重试），接收方需按 `event_id` 幂等。
 - assignment API 与 Playground 是纯读、无副作用；是否重新记录曝光由接入方通过事件上报自行决定，assignment 本身不会自动写曝光。
 - 只有 `status = "running"` 的实验参与分配（assignment / SDK / Playground）；事件归属在缺少显式 `variant_id` 时也只对 running 实验现算，显式且命中变体 key 的 `variant_id` 不受此限。`experiment.archive` 会释放区间并保留历史，只有 `experiment.delete` 才会真正删除实验及其变体/配置版本。
-- SDK 目前仅提供 TypeScript，且一个 `TrafficLabClient` 对应一个 layer；配置通过拉取 + 轮询更新，没有 server push。SDK 不包含事件上报方法，接入方需按本文档自行 POST 事件。
-- MCP 是 stdio server 骨架，工具集合等于动作目录减去 session-only 动作；HTTP/托管 MCP 与 M6 的全量工具尚未交付。
+- SDK 目前仅提供 TypeScript，且一个 `TrafficLabClient` 对应一个 layer；配置通过拉取 + `startPolling` 更新，没有 server push。`track` 不暴露 `event_id` 与逐事件 `ts`（同批事件共用发送时刻），需要自定义时间戳或端到端幂等对账时请直接调用 `event.ingest`。
+- 托管 MCP 是 POST-only JSON-RPC 子集（`initialize` / `notifications/initialized` / `tools/list` / `tools/call`），没有 SSE、GET、OAuth 或 MCP 会话状态（服务端无状态）；工具集合等于动作目录减去 session-only 动作，stdio 与 HTTP 同源。
 - QueryJudge 编排 v1 自动使用 QJ 的第一个项目与最多两个 enabled LLM config，TrafficLab 内没有项目 / LLM config 选择器。
 - QJ 轮次完结依赖 QJ 实例真实可用的 LLM provider：LLM 任务失败时轮次会停在 `rating`，TrafficLab 不会替你判定完结；可在 QJ 侧用 `annotate/fallback` 降级为人工双评后完结（见 [spike A](docs/spikes/2026-12-06-spike-a-queryjudge-driveability.md)）。
 - QueryJudge 没有 delete-round API；TrafficLab 对失败轮次只标记 `failed`、不删除远端数据。每次重新发起都会产生新 batch，旧批次留在 QJ，报告只展示最新 batch。
+- `link.qjFail` 只应在没有 `link.qjLaunch` 在途时使用；它与正在执行的 launch 存在窄竞态，可能把刚写入的 `rating` 行误判为失败。
 - `report.get` 的 QJ 对比 v1 只展示 NDCG@10；更丰富的 k 值与逐类别指标已在追踪行完整保存，但尚未在报告中展示。`qj` / `sb` 区块实时计算，不进入报告快照。
 - 实验联动 CSVs 没有读取接口：再次启用并保存 QJ 配置时必须重新填写查询集与全部变体结果。
 - 每个租户可以有多个 QJ 连接，但实验自动绑定最早创建的一个，v1 没有连接选择器；已绑定实验不会自动改绑。被实验绑定引用的 QJ 连接不能删除（`409 link_in_use`）。
