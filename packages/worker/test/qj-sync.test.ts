@@ -67,6 +67,8 @@ interface SeededRound {
   status?: QjRoundStatus;
   batch?: number;
   variantKey?: string;
+  /** Override the DB default so row ordering and grace-window age are deterministic. */
+  createdAt?: Date;
 }
 
 /**
@@ -125,6 +127,7 @@ async function seedRounds(
       qjRoundId: round.qjRoundId,
       qjProjectId: "proj-1",
       status: round.status ?? "rating",
+      ...(round.createdAt === undefined ? {} : { createdAt: round.createdAt }),
     });
   }
 
@@ -298,8 +301,27 @@ describe("qj sync", () => {
     expect(row?.error).toBeNull();
   });
 
-  it("self-heals a creating row that never received a QueryJudge round id", async () => {
+  it("does not touch a fresh creating row while its launch may still be running", async () => {
     await seedRounds([{ qjRoundId: null, status: "creating" }]);
+
+    stubQj({});
+
+    await handleQjSync(testEnv);
+
+    const rows = await db.select().from(qjRounds);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe("creating");
+    expect(rows[0]?.error).toBeNull();
+  });
+
+  it("self-heals an orphaned creating row older than the grace window", async () => {
+    await seedRounds([
+      {
+        qjRoundId: null,
+        status: "creating",
+        createdAt: new Date(Date.now() - 20 * 60 * 1000),
+      },
+    ]);
 
     stubQj({});
 
@@ -309,6 +331,118 @@ describe("qj sync", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.status).toBe("failed");
     expect(rows[0]?.error).toContain("round id");
+  });
+
+  it("does not fail a live launch that completes between sweep load and self-heal", async () => {
+    const now = Date.now();
+    await seedRounds([
+      {
+        qjRoundId: "round-other",
+        variantKey: "other",
+        createdAt: new Date(now - 25 * 60 * 1000),
+      },
+      {
+        qjRoundId: null,
+        variantKey: "live-launch",
+        status: "creating",
+        createdAt: new Date(now - 20 * 60 * 1000),
+      },
+    ]);
+
+    const [live] = await db
+      .select()
+      .from(qjRounds)
+      .where(eq(qjRounds.variantKey, "live-launch"));
+    if (live === undefined) throw new Error("live-launch row was not seeded");
+
+    // Rows are loaded before any polling. While the sweep polls the first row,
+    // simulate the in-flight launch finishing and writing its round id/rating.
+    stubQj({
+      "/api/rounds/round-other/progress": async () => {
+        await db
+          .update(qjRounds)
+          .set({ qjRoundId: "round-live", status: "rating", error: null })
+          .where(eq(qjRounds.id, live.id));
+        return jsonResponse({
+          status: "rating",
+          total: 1,
+          pending: 1,
+          llm: {},
+        });
+      },
+    });
+
+    await handleQjSync(testEnv);
+
+    // The stale self-heal must not overwrite the launch's newer state.
+    const [after] = await db
+      .select()
+      .from(qjRounds)
+      .where(eq(qjRounds.id, live.id));
+    expect(after?.status).toBe("rating");
+    expect(after?.qjRoundId).toBe("round-live");
+  });
+
+  it("stops polling after consecutive network errors and leaves later rows untouched", async () => {
+    const now = Date.now();
+    await seedRounds([
+      {
+        qjRoundId: "round-down-1",
+        variantKey: "down-1",
+        createdAt: new Date(now - 10_000),
+      },
+      {
+        qjRoundId: "round-down-2",
+        variantKey: "down-2",
+        createdAt: new Date(now - 9_000),
+      },
+      {
+        qjRoundId: "round-down-3",
+        variantKey: "down-3",
+        createdAt: new Date(now - 8_000),
+      },
+      {
+        qjRoundId: "round-down-4",
+        variantKey: "down-4",
+        createdAt: new Date(now - 7_000),
+      },
+    ]);
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const networkDown = () => {
+        throw new TypeError("fetch failed");
+      };
+      const fetchMock = stubQj({
+        "/api/rounds/round-down-1/progress": networkDown,
+        "/api/rounds/round-down-2/progress": networkDown,
+        "/api/rounds/round-down-3/progress": networkDown,
+        "/api/rounds/round-down-4/progress": networkDown,
+      });
+
+      await handleQjSync(testEnv);
+
+      // The breaker tripped after three consecutive failures: the fourth row
+      // was never polled and no retry summary was written for it.
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      const untouched = await rowByRoundId("round-down-4");
+      expect(untouched?.status).toBe("rating");
+      expect(untouched?.error).toBeNull();
+
+      for (const roundId of ["round-down-1", "round-down-2", "round-down-3"]) {
+        const row = await rowByRoundId(roundId);
+        expect(row?.status).toBe("rating");
+        expect(row?.error).toContain("QueryJudge could not be reached");
+      }
+
+      expect(
+        logSpy.mock.calls.some(([message]) =>
+          String(message).includes("stopped polling remaining rounds"),
+        ),
+      ).toBe(true);
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 
   it("runs through the worker's scheduled handler for the qj-sync cron", async () => {

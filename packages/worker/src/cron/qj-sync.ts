@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { resolveLinkToken } from "../actions/link";
 import { CredentialKeyMissingError } from "../crypto/credential";
 import { createDb, type DrizzleDb } from "../db/client";
@@ -22,14 +22,41 @@ import {
 /** Keep stored transient-error summaries readable; older context is truncated. */
 const ERROR_SUMMARY_LIMIT = 500;
 
+/**
+ * A `creating` row without a QJ round id can be a crash orphan, but it can also
+ * be a launch that is still running (the launch inserts the row before its
+ * sequential QJ POSTs and writes `qjRoundId` only afterwards). Only heal rows
+ * older than this grace window, comfortably above the launch timeout budget of
+ * four 10s requests plus overhead.
+ */
+const SELF_HEAL_GRACE_MS = 15 * 60 * 1000;
+
+/**
+ * Consecutive network-level progress failures that stop a sweep. A hung
+ * QueryJudge otherwise burns a 10s timeout per tracked row; with ~90 rows that
+ * exceeds the 15-minute cron wall limit and leaves later rows unpolled. Three
+ * failures (~30s) is enough to call an outage while still allowing transient
+ * blips to be retried individually.
+ */
+const MAX_CONSECUTIVE_NETWORK_ERRORS = 3;
+
 interface ActiveRound {
   id: string;
   qjRoundId: string | null;
   status: QjRoundStatus;
   error: string | null;
+  createdAt: Date;
   tenantId: string;
   linkId: string | null;
   endpoint: string | null;
+}
+
+/** Outcome of one row's sync, used to drive the outage circuit breaker. */
+interface SyncOutcome {
+  /** True when a QJ progress request was actually attempted. */
+  polled: boolean;
+  /** True when that progress request failed at the network layer. */
+  networkError: boolean;
 }
 
 interface QjSyncStats {
@@ -116,6 +143,7 @@ async function loadActiveRounds(db: DrizzleDb): Promise<ActiveRound[]> {
       qjRoundId: qjRounds.qjRoundId,
       status: qjRounds.status,
       error: qjRounds.error,
+      createdAt: qjRounds.createdAt,
       tenantId: experiments.tenantId,
       linkId: experimentLinks.linkId,
       endpoint: linkConfigs.endpoint,
@@ -144,10 +172,17 @@ async function markFailed(
   row: ActiveRound,
   reason: string,
 ): Promise<void> {
+  // Guard on the state observed at load time: a concurrent launch may have
+  // advanced the row (creating → rating) while this sweep was polling others.
+  const observed = and(
+    eq(qjRounds.id, row.id),
+    eq(qjRounds.status, row.status),
+    row.qjRoundId === null ? isNull(qjRounds.qjRoundId) : undefined,
+  );
   await db
     .update(qjRounds)
     .set({ status: "failed", error: truncateError(reason) })
-    .where(eq(qjRounds.id, row.id));
+    .where(observed);
 }
 
 async function recordRetry(
@@ -158,7 +193,7 @@ async function recordRetry(
   await db
     .update(qjRounds)
     .set({ error: retrySummary(row.error, reason) })
-    .where(eq(qjRounds.id, row.id));
+    .where(and(eq(qjRounds.id, row.id), eq(qjRounds.status, row.status)));
 }
 
 async function markDone(
@@ -173,7 +208,7 @@ async function markDone(
       metrics: metrics as Record<string, unknown>,
       error: null,
     })
-    .where(eq(qjRounds.id, row.id));
+    .where(and(eq(qjRounds.id, row.id), eq(qjRounds.status, row.status)));
 }
 
 async function confirmRating(
@@ -186,7 +221,7 @@ async function confirmRating(
   await db
     .update(qjRounds)
     .set({ status: "rating", error: null })
-    .where(eq(qjRounds.id, row.id));
+    .where(and(eq(qjRounds.id, row.id), eq(qjRounds.status, row.status)));
 }
 
 /**
@@ -252,15 +287,21 @@ async function syncRound(
   client: QjClient,
   row: ActiveRound,
   stats: QjSyncStats,
-): Promise<void> {
+): Promise<SyncOutcome> {
   if (row.qjRoundId === null) {
+    // The row may belong to a launch that is still running (the launch inserts
+    // before its QJ POSTs and writes the round id only afterwards). Do not heal
+    // it until it is older than the grace window.
+    if (Date.now() - row.createdAt.getTime() < SELF_HEAL_GRACE_MS) {
+      return { polled: false, networkError: false };
+    }
     await markFailed(
       db,
       row,
       "QueryJudge round id is missing; cannot poll progress",
     );
     stats.failed += 1;
-    return;
+    return { polled: false, networkError: false };
   }
 
   const roundPath = encodeURIComponent(row.qjRoundId);
@@ -275,12 +316,13 @@ async function syncRound(
     if (isRoundGone(error)) {
       await markFailed(db, row, `round deleted: ${summarizeError(error)}`);
       stats.failed += 1;
-      return;
+      return { polled: true, networkError: false };
     }
     await recordRetry(db, row, summarizeError(error));
     stats.retried += 1;
-    if (isNetworkError(error)) stats.progressNetworkErrors += 1;
-    return;
+    const networkError = isNetworkError(error);
+    if (networkError) stats.progressNetworkErrors += 1;
+    return { polled: true, networkError };
   }
 
   // Responses are untrusted JSON; a malformed body is retried, never stored.
@@ -288,7 +330,7 @@ async function syncRound(
   if (typeof progressStatus !== "string") {
     await recordRetry(db, row, "invalid progress response");
     stats.retried += 1;
-    return;
+    return { polled: true, networkError: false };
   }
 
   if (progressStatus === "done") {
@@ -301,37 +343,38 @@ async function syncRound(
       if (isRoundGone(error)) {
         await markFailed(db, row, `round deleted: ${summarizeError(error)}`);
         stats.failed += 1;
-        return;
+        return { polled: true, networkError: false };
       }
       await recordRetry(db, row, summarizeError(error));
       stats.retried += 1;
-      return;
+      return { polled: true, networkError: false };
     }
 
     if (metrics === null || typeof metrics !== "object" || Array.isArray(metrics)) {
       await recordRetry(db, row, "invalid metrics response");
       stats.retried += 1;
-      return;
+      return { polled: true, networkError: false };
     }
 
     await markDone(db, row, metrics);
     stats.done += 1;
-    return;
+    return { polled: true, networkError: false };
   }
 
   if (progressStatus === "failed") {
     await markFailed(db, row, "QueryJudge round reported status: failed");
     stats.failed += 1;
-    return;
+    return { polled: true, networkError: false };
   }
 
   if (progressStatus === "rating") {
     await confirmRating(db, row);
     stats.rating += 1;
-    return;
+    return { polled: true, networkError: false };
   }
 
   // Any other status is still in flight; keep the row as-is for a later cycle.
+  return { polled: true, networkError: false };
 }
 
 /**
@@ -340,8 +383,9 @@ async function syncRound(
  *
  * The sweep is self-healing: deleted rounds (404) become `failed` rows, while
  * transient QJ outages leave rows non-terminal with an error summary for the
- * next cycle. If QueryJudge is unreachable for every polled round, the whole
- * cycle is logged as skipped instead of thrashing each row.
+ * next cycle. After a few consecutive network failures the sweep stops polling
+ * (an outage, not flakiness): reached rows keep their retry summary and the
+ * remaining rows stay untouched for the next cycle.
  */
 export async function handleQjSync(env: Env): Promise<void> {
   const db = createDb(env);
@@ -361,7 +405,9 @@ export async function handleQjSync(env: Env): Promise<void> {
     }
 
     const clients = new Map<string, QjClient>();
-    for (const row of rows) {
+    let consecutiveNetworkErrors = 0;
+    let outageAborted = false;
+    for (const [index, row] of rows.entries()) {
       if (row.linkId === null || row.endpoint === null) {
         await markFailed(db, row, "QueryJudge link is not configured");
         stats.failed += 1;
@@ -389,15 +435,32 @@ export async function handleQjSync(env: Env): Promise<void> {
         clients.set(key, client);
       }
 
-      await syncRound(db, client, row, stats);
+      const outcome = await syncRound(db, client, row, stats);
+      if (outcome.polled) {
+        consecutiveNetworkErrors = outcome.networkError
+          ? consecutiveNetworkErrors + 1
+          : 0;
+      }
+
+      if (consecutiveNetworkErrors >= MAX_CONSECUTIVE_NETWORK_ERRORS) {
+        // QJ is down, not just flaky: stop burning 10s timeouts on the rest of
+        // the backlog and leave the remaining rows untouched for the next cycle.
+        console.log(
+          "qj-sync: QueryJudge unreachable; stopped polling remaining rounds and will retry next cycle",
+          { ...stats, remaining: rows.length - index - 1 },
+        );
+        outageAborted = true;
+        break;
+      }
     }
 
     if (
+      !outageAborted &&
       stats.checked > 0 &&
       stats.progressNetworkErrors === stats.checked
     ) {
       console.log(
-        "qj-sync: QueryJudge unreachable; skipped sweep and will retry next cycle",
+        "qj-sync: QueryJudge unreachable; no round poll succeeded and will retry next cycle",
         stats,
       );
     }
