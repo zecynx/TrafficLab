@@ -14,6 +14,28 @@ export interface SdkAssignment {
   isControl: boolean;
 }
 
+/** One product event to report through `track`. */
+export interface TrackEvent {
+  /** Experiment the event belongs to. */
+  experimentId: string;
+  /** Event name, e.g. `exposure`, `click`, `purchase`. */
+  event: string;
+  /**
+   * Bucketing unit for automatic attribution. When omitted, no `unit_id`,
+   * `variant_id`, or `config_version` is sent.
+   */
+  unitId?: string;
+  /** Custom event payload. */
+  props?: Record<string, unknown>;
+}
+
+/** Row-level tolerant ingest result, passed through from `event.ingest`. */
+export interface TrackResult {
+  accepted: number;
+  invalid: number;
+  invalid_samples: unknown[];
+}
+
 export interface InitTrafficLabOptions {
   /** Base URL of the TrafficLab service, e.g. `https://traffic.example.com`. */
   baseUrl: string;
@@ -49,6 +71,17 @@ interface LayerConfig {
   experiments: ConfigExperiment[];
 }
 
+/** Wire shape for one row posted to `POST /api/events`. */
+interface WireTrackEvent {
+  experiment_id: string;
+  event_name: string;
+  unit_id?: string;
+  variant_id?: string;
+  config_version?: number;
+  ts: number;
+  props?: Record<string, unknown>;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -67,6 +100,22 @@ function parseLayerConfig(raw: unknown): LayerConfig {
   };
 }
 
+function parseTrackResult(raw: unknown): TrackResult {
+  if (
+    !isRecord(raw) ||
+    typeof raw.accepted !== "number" ||
+    typeof raw.invalid !== "number" ||
+    !Array.isArray(raw.invalid_samples)
+  ) {
+    throw new Error("track_failed: invalid response body");
+  }
+  return {
+    accepted: raw.accepted,
+    invalid: raw.invalid,
+    invalid_samples: raw.invalid_samples,
+  };
+}
+
 /**
  * A local resolver for one TrafficLab layer.
  *
@@ -77,13 +126,16 @@ function parseLayerConfig(raw: unknown): LayerConfig {
  */
 export class TrafficLabClient {
   private readonly configUrl: string;
+  private readonly eventsUrl: string;
   private readonly token: string;
   private readonly layerId: string;
   private readonly timeoutMs: number;
   private config: LayerConfig | null = null;
 
   constructor(opts: InitTrafficLabOptions) {
-    this.configUrl = `${opts.baseUrl.replace(/\/+$/, "")}/api/actions/assignment.config`;
+    const baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    this.configUrl = `${baseUrl}/api/actions/assignment.config`;
+    this.eventsUrl = `${baseUrl}/api/events`;
     this.token = opts.token;
     this.layerId = opts.layerId;
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -144,6 +196,116 @@ export class TrafficLabClient {
     unitIds: string[],
   ): Promise<(SdkAssignment | null)[]> {
     return Promise.all(unitIds.map((unitId) => this.getAssignment(unitId)));
+  }
+
+  /**
+   * Report a batch of product events to `POST /api/events`.
+   *
+   * Each event's attribution is filled in automatically from the local
+   * assignment: `variant_id` carries the assignment's variant **key** and
+   * `config_version` its config version, both in the snake_case wire shape.
+   * Fields stay absent when the unit is outside every running experiment, when
+   * `unitId` is omitted, or when the unit's assignment belongs to a different
+   * experiment than the event (never borrow another experiment's variant).
+   *
+   * A non-2xx response throws `track_failed: HTTP <status>`; a transport
+   * failure throws `network_error`. Reading before a successful
+   * `refreshConfig()` throws `config_not_loaded`.
+   */
+  async track(events: TrackEvent[]): Promise<TrackResult> {
+    if (this.config === null) {
+      throw new Error("config_not_loaded");
+    }
+
+    const unitIds = [
+      ...new Set(
+        events.flatMap((event) =>
+          event.unitId === undefined ? [] : [event.unitId],
+        ),
+      ),
+    ];
+    const assignments = new Map<string, SdkAssignment | null>();
+    await Promise.all(
+      unitIds.map(async (unitId) => {
+        assignments.set(unitId, await this.getAssignment(unitId));
+      }),
+    );
+
+    const ts = Date.now();
+    const payload: WireTrackEvent[] = events.map((event) => {
+      const assignment =
+        event.unitId === undefined
+          ? null
+          : (assignments.get(event.unitId) ?? null);
+      const attribution =
+        assignment !== null && assignment.experimentId === event.experimentId
+          ? assignment
+          : null;
+
+      return {
+        experiment_id: event.experimentId,
+        event_name: event.event,
+        ...(event.unitId === undefined ? {} : { unit_id: event.unitId }),
+        ...(attribution === null
+          ? {}
+          : {
+              variant_id: attribution.variantKey,
+              config_version: attribution.configVersion,
+            }),
+        ts,
+        ...(event.props === undefined ? {} : { props: event.props }),
+      };
+    });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response: Response;
+
+    try {
+      response = await fetch(this.eventsUrl, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({ events: payload }),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new Error("network_error");
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!response.ok) {
+      throw new Error(`track_failed: HTTP ${response.status}`);
+    }
+
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error("track_failed: invalid response body");
+    }
+    return parseTrackResult(body);
+  }
+
+  /**
+   * Refresh the config on a fixed interval until the returned function is
+   * called. A failed refresh keeps the previous config (and the next tick
+   * retries), so polling never rejects or takes assignment resolution down.
+   */
+  startPolling(intervalMs: number): () => void {
+    const timer = setInterval(() => {
+      void this.refreshConfig().catch(() => {
+        // Keep the last good config; the next tick retries.
+      });
+    }, intervalMs);
+
+    return () => {
+      clearInterval(timer);
+    };
   }
 }
 
