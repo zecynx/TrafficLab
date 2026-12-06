@@ -24,7 +24,7 @@ max_batch_size = 10
 max_retries = 3
 
 # Daily dedup cleanup (03:37 UTC) — see src/cron/cleanup.ts.
-# Report snapshots every 30 minutes (odd hours at :13, even at :43) — see
+# Report snapshots at :13 and :43 of every hour — see
 # src/cron/report-refresh.ts.
 [triggers]
 crons = ["37 3 * * *", "13,43 * * * *"]
