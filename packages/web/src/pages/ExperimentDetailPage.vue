@@ -300,6 +300,14 @@ const sbBusy = ref(false);
 const sbSaveError = ref<string | null>(null);
 const sbNotice = ref<string | null>(null);
 
+/**
+ * Last enablement read back from the server; null until a report resolves.
+ * A report reload only overwrites a toggle that is still pristine, so an
+ * unsaved edit is never silently reverted.
+ */
+const qjServerEnabled = ref<boolean | null>(null);
+const sbServerEnabled = ref<boolean | null>(null);
+
 const dialog = ref<Dialog>(null);
 const pending = ref(false);
 const formError = ref<string | null>(null);
@@ -349,11 +357,13 @@ function resetLinkForms(): void {
   for (const key of Object.keys(qjVariantCsv)) delete qjVariantCsv[key];
   qjSaveError.value = null;
   qjNotice.value = null;
+  qjServerEnabled.value = null;
   launchError.value = null;
   launchNotice.value = null;
   sbEnabled.value = false;
   sbSaveError.value = null;
   sbNotice.value = null;
+  sbServerEnabled.value = null;
 }
 
 /** Keep one results-CSV draft per current variant key. */
@@ -434,6 +444,9 @@ async function loadReport(): Promise<void> {
     report.value = null;
     reportError.value = null;
     reportLoading.value = false;
+    // Without a report there is no read-back of link enablement.
+    qjServerEnabled.value = null;
+    sbServerEnabled.value = null;
     return;
   }
 
@@ -447,8 +460,23 @@ async function loadReport(): Promise<void> {
     if (seq !== reportSeq) return;
     report.value = payload;
     // The report blocks are the only server-side read-back of link enablement.
-    qjEnabled.value = payload.qj !== null;
-    sbEnabled.value = payload.sb !== null;
+    const nextQj = payload.qj !== null;
+    const nextSb = payload.sb !== null;
+    // Adopt server state only into a pristine toggle; an unsaved edit wins.
+    if (
+      qjServerEnabled.value === null ||
+      qjEnabled.value === qjServerEnabled.value
+    ) {
+      qjEnabled.value = nextQj;
+    }
+    if (
+      sbServerEnabled.value === null ||
+      sbEnabled.value === sbServerEnabled.value
+    ) {
+      sbEnabled.value = nextSb;
+    }
+    qjServerEnabled.value = nextQj;
+    sbServerEnabled.value = nextSb;
   } catch (cause) {
     if (seq !== reportSeq) return;
     report.value = null;
@@ -992,6 +1020,36 @@ const sbConfigured = computed(() => (report.value?.sb ?? null) !== null);
 const qjBatch = computed(() => report.value?.qj?.batch ?? null);
 
 /**
+ * Enablement is only known once `report.get` resolves (or a metric-less
+ * experiment leaves it unknowable). Without that read-back the UI must not
+ * claim "disabled" nor submit `{enabled:false}` over a possibly-enabled link.
+ */
+const linkStateKnown = computed(
+  () => report.value !== null && reportError.value === null,
+);
+const linkStateLoading = computed(
+  () => (loading.value || reportLoading.value) && report.value === null,
+);
+
+const qjBadgeLabel = computed(() => {
+  if (!linkStateKnown.value) {
+    return t("page.experimentLinks.stateUnknownBadge");
+  }
+  return qjConfigured.value
+    ? t("page.experimentLinks.qjEnabledBadge")
+    : t("page.experimentLinks.qjDisabledBadge");
+});
+
+const sbBadgeLabel = computed(() => {
+  if (!linkStateKnown.value) {
+    return t("page.experimentLinks.stateUnknownBadge");
+  }
+  return sbConfigured.value
+    ? t("page.experimentLinks.sbEnabledBadge")
+    : t("page.experimentLinks.sbDisabledBadge");
+});
+
+/**
  * Join report rounds to experiment variants by `variant_key`: the report block
  * is ordered by key while `ReportPayload.variants` follows subStart, so zipping
  * by index would mismatch arms.
@@ -1040,6 +1098,7 @@ const canLaunchQj = computed(() => {
   const status = experiment.value?.status;
   return (
     canWrite.value &&
+    linkStateKnown.value &&
     qjConfigured.value &&
     (status === "running" || status === "paused")
   );
@@ -1105,7 +1164,14 @@ const qjColumns = computed<UiTableColumn<QjRow>[]>(() => [
  */
 async function saveQjConfig(): Promise<void> {
   const exp = experiment.value;
-  if (exp === null || !canWrite.value || qjBusy.value) return;
+  if (
+    exp === null ||
+    !canWrite.value ||
+    qjBusy.value ||
+    !linkStateKnown.value
+  ) {
+    return;
+  }
 
   qjSaveError.value = null;
   qjNotice.value = null;
@@ -1160,7 +1226,14 @@ async function saveQjConfig(): Promise<void> {
 
 async function saveSbConfig(): Promise<void> {
   const exp = experiment.value;
-  if (exp === null || !canWrite.value || sbBusy.value) return;
+  if (
+    exp === null ||
+    !canWrite.value ||
+    sbBusy.value ||
+    !linkStateKnown.value
+  ) {
+    return;
+  }
 
   sbBusy.value = true;
   sbSaveError.value = null;
@@ -2023,17 +2096,23 @@ async function submitDelete(): Promise<void> {
           {{ t("page.experimentLinks.viewerNote") }}
         </p>
 
+        <p v-if="!linkStateKnown" class="detail-hint" role="status">
+          {{
+            linkStateLoading
+              ? t("page.experimentLinks.stateLoading")
+              : t("page.experimentLinks.stateUnknown")
+          }}
+        </p>
+
         <section class="link-section">
           <header class="link-section__head">
             <h3 class="link-section__title">
               {{ t("page.experimentLinks.qjTitle") }}
             </h3>
-            <UiBadge :variant="qjConfigured ? 'success' : 'neutral'">
-              {{
-                qjConfigured
-                  ? t("page.experimentLinks.qjEnabledBadge")
-                  : t("page.experimentLinks.qjDisabledBadge")
-              }}
+            <UiBadge
+              :variant="linkStateKnown && qjConfigured ? 'success' : 'neutral'"
+            >
+              {{ qjBadgeLabel }}
             </UiBadge>
             <span v-if="qjBatch !== null" class="link-section__meta">
               {{ t("page.experimentLinks.batch", { batch: qjBatch }) }}
@@ -2045,7 +2124,11 @@ async function submitDelete(): Promise<void> {
 
           <template v-if="canWrite">
             <label class="detail-check">
-              <input v-model="qjEnabled" type="checkbox" :disabled="qjBusy" />
+              <input
+                v-model="qjEnabled"
+                type="checkbox"
+                :disabled="qjBusy || !linkStateKnown"
+              />
               <span>{{ t("page.experimentLinks.qjEnable") }}</span>
             </label>
 
@@ -2063,7 +2146,7 @@ async function submitDelete(): Promise<void> {
                   rows="3"
                   spellcheck="false"
                   :placeholder="t('page.experimentLinks.queriesPlaceholder')"
-                  :disabled="qjBusy"
+                  :disabled="qjBusy || !linkStateKnown"
                 />
                 <span class="detail-hint">
                   {{ t("page.experimentLinks.queriesHint") }}
@@ -2091,7 +2174,7 @@ async function submitDelete(): Promise<void> {
                     :placeholder="
                       t('page.experimentLinks.variantResultsPlaceholder')
                     "
-                    :disabled="qjBusy"
+                    :disabled="qjBusy || !linkStateKnown"
                   />
                 </div>
                 <p
@@ -2108,7 +2191,7 @@ async function submitDelete(): Promise<void> {
                 size="sm"
                 variant="secondary"
                 :loading="qjBusy"
-                :disabled="qjBusy"
+                :disabled="qjBusy || !linkStateKnown"
                 @click="saveQjConfig"
               >
                 {{
@@ -2149,7 +2232,10 @@ async function submitDelete(): Promise<void> {
             <p v-if="launchNotice" class="link-notice">{{ launchNotice }}</p>
           </template>
 
-          <p v-if="!canWrite && !qjConfigured" class="detail-state">
+          <p
+            v-if="!canWrite && linkStateKnown && !qjConfigured"
+            class="detail-state"
+          >
             {{ t("page.experimentLinks.qjDisabledEmpty") }}
           </p>
 
@@ -2210,12 +2296,10 @@ async function submitDelete(): Promise<void> {
             <h3 class="link-section__title">
               {{ t("page.experimentLinks.sbTitle") }}
             </h3>
-            <UiBadge :variant="sbConfigured ? 'warning' : 'neutral'">
-              {{
-                sbConfigured
-                  ? t("page.experimentLinks.sbEnabledBadge")
-                  : t("page.experimentLinks.sbDisabledBadge")
-              }}
+            <UiBadge
+              :variant="linkStateKnown && sbConfigured ? 'warning' : 'neutral'"
+            >
+              {{ sbBadgeLabel }}
             </UiBadge>
           </header>
           <p class="detail-hint">
@@ -2224,7 +2308,11 @@ async function submitDelete(): Promise<void> {
 
           <template v-if="canWrite">
             <label class="detail-check">
-              <input v-model="sbEnabled" type="checkbox" :disabled="sbBusy" />
+              <input
+                v-model="sbEnabled"
+                type="checkbox"
+                :disabled="sbBusy || !linkStateKnown"
+              />
               <span>{{ t("page.experimentLinks.sbEnable") }}</span>
             </label>
             <div class="link-actions">
@@ -2232,7 +2320,7 @@ async function submitDelete(): Promise<void> {
                 size="sm"
                 variant="secondary"
                 :loading="sbBusy"
-                :disabled="sbBusy"
+                :disabled="sbBusy || !linkStateKnown"
                 @click="saveSbConfig"
               >
                 {{
@@ -2256,7 +2344,7 @@ async function submitDelete(): Promise<void> {
               {{ sbReasonLabel(report.sb.reason) }}
             </span>
           </div>
-          <p v-else-if="!sbConfigured" class="detail-state">
+          <p v-else-if="linkStateKnown && !sbConfigured" class="detail-state">
             {{ t("page.experimentLinks.sbDisabled") }}
           </p>
         </section>

@@ -423,6 +423,10 @@ export default {
       description:
         "配置 QueryJudge 相关性测评与 CaseLoop 缺陷联动的实验级数据。",
       viewerNote: "当前为只读成员，只能查看联动配置与测评结果。",
+      stateUnknownBadge: "状态未知",
+      stateUnknown:
+        "无法读取联动状态，暂时不能修改联动配置；请先关联指标或稍后重试。",
+      stateLoading: "正在读取联动状态…",
       qjTitle: "QueryJudge 相关性测评",
       qjDescription:
         "为实验提供共享查询集与逐变体结果 CSV，由 QueryJudge 计算 NDCG 等相关性指标。",

@@ -169,6 +169,8 @@ async function submitCreate(): Promise<void> {
         ...(token === "" ? {} : { token }),
       }),
     });
+    // Drop the one-time secret as soon as the server has accepted it.
+    createForm.token = "";
     dialog.value = null;
     await loadLinks();
   } catch (cause) {
@@ -207,6 +209,10 @@ async function submitEdit(): Promise<void> {
         ...(token === "" ? {} : { token }),
       }),
     });
+    // Endpoint/token changed, so any earlier probe result is stale.
+    delete testResults.value[link.id];
+    // Do not keep a submitted secret in memory after success.
+    editForm.token = "";
     dialog.value = null;
     selected.value = null;
     await loadLinks();
@@ -228,6 +234,8 @@ async function submitDelete(): Promise<void> {
       method: "POST",
       body: JSON.stringify({ id: link.id }),
     });
+    // Forget any cached probe result for the deleted link.
+    delete testResults.value[link.id];
     dialog.value = null;
     selected.value = null;
     await loadLinks();
