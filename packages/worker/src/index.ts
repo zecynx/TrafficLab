@@ -7,6 +7,7 @@ import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
 import { eventRoutes } from "./routes/events";
+import { mcpRoutes } from "./mcp/http";
 import { handleScheduledCleanup } from "./cron/cleanup";
 import { handleQjSync } from "./cron/qj-sync";
 import { handleScheduledReportRefresh } from "./cron/report-refresh";
@@ -63,6 +64,7 @@ app.route("/api/actions", actionRoutes);
 app.route("/api/actions-catalog", catalogRoutes);
 app.route("/api/audit-logs", auditRoutes);
 app.route("/api/events", eventRoutes);
+app.route("/api/mcp", mcpRoutes);
 
 export { app };
 export default {
