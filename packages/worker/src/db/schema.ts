@@ -382,3 +382,39 @@ export const variantQjData = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.experimentId, t.variantKey] })],
 );
+
+const qjRoundStatusValues = ["creating", "rating", "done", "failed"] as const;
+
+export type QjRoundStatus = (typeof qjRoundStatusValues)[number];
+
+/**
+ * One QueryJudge round per experiment variant per launch batch. `creating`
+ * covers the window between inserting the row and QJ confirming the round is
+ * rating; `done`/`failed` are terminal (a later `link.qjLaunch` only treats
+ * `creating`/`rating` as blocking). `qjRoundId`/`qjProjectId` stay nullable
+ * because a round-creation failure is still recorded as a failed row.
+ */
+export const qjRounds = sqliteTable(
+  "qj_rounds",
+  {
+    id: text("id").primaryKey(),
+    experimentId: text("experiment_id")
+      .notNull()
+      .references(() => experiments.id, { onDelete: "cascade" }),
+    variantKey: text("variant_key").notNull(),
+    batch: integer("batch").notNull(),
+    qjRoundId: text("qj_round_id"),
+    qjProjectId: text("qj_project_id"),
+    status: text("status", { enum: qjRoundStatusValues }).notNull(),
+    metrics: text("metrics", { mode: "json" }).$type<Record<string, unknown>>(),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("qj_rounds_experiment_variant_batch_unique").on(
+      t.experimentId,
+      t.variantKey,
+      t.batch,
+    ),
+  ],
+);

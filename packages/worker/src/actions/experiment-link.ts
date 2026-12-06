@@ -1,13 +1,23 @@
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, inArray, max, notInArray } from "drizzle-orm";
 import { z } from "zod";
+import { CredentialKeyMissingError } from "../crypto/credential";
 import type { DrizzleDb } from "../db/client";
 import {
   experimentLinks,
   experiments,
   linkConfigs,
+  qjRounds,
   variantQjData,
   variants,
 } from "../db/schema";
+import {
+  QjLaunchSetupError,
+  QJ_ACTIVE_ROUND_STATUSES,
+  launchQjRounds,
+  type QjLaunchRoundResult,
+} from "../links/orchestrate";
+import { QjClientError } from "../links/qj-client";
+import { resolveLinkToken } from "./link";
 import {
   ActionError,
   defineAction,
@@ -226,6 +236,196 @@ export const configureQj = defineAction<
     }
 
     return { ok: true };
+  },
+});
+
+const launchInputSchema = z.object({
+  experiment_id: z.string().min(1),
+});
+
+export interface QjLaunchOutput {
+  batch: number;
+  rounds: QjLaunchRoundResult[];
+}
+
+/** Missing key maps to 503; other credential failures stay generic 500s. */
+function isMissingCredentialKey(error: unknown): boolean {
+  return (
+    error instanceof CredentialKeyMissingError ||
+    (error as { name?: string } | null)?.name === "CredentialKeyMissingError"
+  );
+}
+
+/** Discovery failures happen before tracking rows exist; surface a 502. */
+function qjError(message: string): never {
+  throw new ActionError(502, "qj_error", [
+    { code: "custom", path: [], message },
+  ]);
+}
+
+export const qjLaunch = defineAction<
+  z.infer<typeof launchInputSchema>,
+  QjLaunchOutput
+>({
+  name: "link.qjLaunch",
+  description:
+    "Launch one QueryJudge round per variant for the next batch, importing the shared queries and each variant's results CSV.",
+  input: launchInputSchema,
+  permission: experimentLinkWritePermission,
+  trustDefault: "confirm",
+  // CSVs and QJ ids are implementation detail; the audit row stays compact.
+  audit: { entity: "qj_round", mode: "summary" },
+  handler: async (ctx, input) => {
+    const [experiment] = await ctx.db
+      .select({
+        id: experiments.id,
+        name: experiments.name,
+        status: experiments.status,
+      })
+      .from(experiments)
+      .where(
+        and(
+          eq(experiments.id, input.experiment_id),
+          eq(experiments.tenantId, ctx.actor.tenantId),
+        ),
+      )
+      .limit(1);
+
+    if (experiment === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    if (experiment.status !== "running" && experiment.status !== "paused") {
+      throw new ActionError(409, "invalid_status");
+    }
+
+    const [config] = await ctx.db
+      .select({
+        linkId: experimentLinks.linkId,
+        qjEnabled: experimentLinks.qjEnabled,
+        qjQueriesCsv: experimentLinks.qjQueriesCsv,
+      })
+      .from(experimentLinks)
+      .where(eq(experimentLinks.experimentId, experiment.id))
+      .limit(1);
+
+    if (
+      config === undefined ||
+      !config.qjEnabled ||
+      config.linkId === null ||
+      config.qjQueriesCsv === null ||
+      config.qjQueriesCsv === ""
+    ) {
+      throw new ActionError(409, "qj_not_configured");
+    }
+
+    // Tenant-scoped lookup: a link bound from another tenant (or no link at
+    // all) is not launchable.
+    const [link] = await ctx.db
+      .select({
+        endpoint: linkConfigs.endpoint,
+        tokenCiphertext: linkConfigs.tokenCiphertext,
+      })
+      .from(linkConfigs)
+      .where(
+        and(
+          eq(linkConfigs.id, config.linkId),
+          eq(linkConfigs.tenantId, ctx.actor.tenantId),
+        ),
+      )
+      .limit(1);
+
+    if (link === undefined || link.tokenCiphertext === null) {
+      throw new ActionError(409, "qj_not_configured");
+    }
+
+    const variantRows = await ctx.db
+      .select({ key: variants.key })
+      .from(variants)
+      .where(eq(variants.experimentId, experiment.id))
+      .orderBy(variants.subStart, variants.key);
+
+    const dataRows = await ctx.db
+      .select({
+        variantKey: variantQjData.variantKey,
+        resultsCsv: variantQjData.resultsCsv,
+      })
+      .from(variantQjData)
+      .where(eq(variantQjData.experimentId, experiment.id));
+    const resultsByKey = new Map(
+      dataRows.map((row) => [row.variantKey, row.resultsCsv]),
+    );
+
+    if (variantRows.length === 0) {
+      throw new ActionError(409, "qj_not_configured");
+    }
+
+    const launchVariants = variantRows.map((variant) => {
+      const resultsCsv = resultsByKey.get(variant.key);
+      if (resultsCsv === undefined || resultsCsv === "") {
+        throw new ActionError(409, "qj_not_configured");
+      }
+      return { key: variant.key, resultsCsv };
+    });
+
+    // Any non-terminal tracking row means a launch is still in flight.
+    const [active] = await ctx.db
+      .select({ id: qjRounds.id })
+      .from(qjRounds)
+      .where(
+        and(
+          eq(qjRounds.experimentId, experiment.id),
+          inArray(qjRounds.status, [...QJ_ACTIVE_ROUND_STATUSES]),
+        ),
+      )
+      .limit(1);
+    if (active !== undefined) {
+      throw new ActionError(409, "launch_in_progress");
+    }
+
+    const [batchRow] = await ctx.db
+      .select({ batch: max(qjRounds.batch) })
+      .from(qjRounds)
+      .where(eq(qjRounds.experimentId, experiment.id));
+    const batch = (batchRow?.batch ?? 0) + 1;
+
+    let token: string | null;
+    try {
+      token = await resolveLinkToken(
+        ctx.db,
+        config.linkId,
+        ctx.actor.tenantId,
+      );
+    } catch (error) {
+      if (isMissingCredentialKey(error)) {
+        throw new ActionError(503, "encryption_not_configured");
+      }
+      throw error;
+    }
+    if (token === null) {
+      throw new ActionError(409, "qj_not_configured");
+    }
+
+    try {
+      const rounds = await launchQjRounds({
+        db: ctx.db,
+        experiment: { id: experiment.id, name: experiment.name },
+        endpoint: link.endpoint,
+        token,
+        queriesCsv: config.qjQueriesCsv,
+        variants: launchVariants,
+        batch,
+      });
+      return { batch, rounds };
+    } catch (error) {
+      if (error instanceof QjLaunchSetupError) {
+        qjError(error.summary);
+      }
+      if (error instanceof QjClientError) {
+        qjError(`${error.code}: ${error.message}`);
+      }
+      throw error;
+    }
   },
 });
 
