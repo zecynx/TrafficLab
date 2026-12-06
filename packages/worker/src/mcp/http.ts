@@ -39,8 +39,15 @@ export function toolName(actionName: string): string {
   return actionName.replaceAll(".", "_");
 }
 
+/** Pinned M6 copy: confirmed actions cannot be run by an API token. */
+export const TRUST_REQUIRES_HUMAN_NOTE =
+  "Requires human confirmation (trust policy): calls via API token are rejected with trust_requires_human unless the tenant sets this action to auto.";
+
 function describeAction(action: ActionCatalogEntry): string {
-  return `${action.description}\n\nRole requirement: TrafficLab enforces the action's role server-side; a token without a sufficient role receives 403 forbidden.`;
+  const trust = action.requiresHuman
+    ? `\n\n${TRUST_REQUIRES_HUMAN_NOTE}`
+    : "";
+  return `${action.description}\n\nRole requirement: TrafficLab enforces the action's role server-side; a token without a sufficient role receives 403 forbidden.${trust}`;
 }
 
 function toToolResult(data: unknown): ToolResult {

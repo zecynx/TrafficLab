@@ -14,6 +14,10 @@ export interface CatalogAction {
   };
   /** Session-only actions cannot be called with an API token, so MCP omits them. */
   sessionOnly: boolean;
+  /** The action's built-in trust mode, before tenant overrides. */
+  trustDefault: "auto" | "confirm";
+  /** True when the caller's tenant must satisfy this action with a human. */
+  requiresHuman: boolean;
 }
 
 /** Fetches the worker action catalog that drives MCP tool generation. */

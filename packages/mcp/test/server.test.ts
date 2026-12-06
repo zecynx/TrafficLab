@@ -1,12 +1,18 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CatalogAction } from "../src/catalog.js";
 import { fetchCatalog } from "../src/catalog.js";
 import { loadConfig } from "../src/config.js";
-import { buildServer } from "../src/server.js";
+import { INSTRUCTIONS, buildServer } from "../src/server.js";
 
 const validToken = `tl_${"a".repeat(64)}`;
+
+/** Pinned by the M6 plan; kept verbatim in both MCP transports. */
+const TRUST_REQUIRES_HUMAN_NOTE =
+  "Requires human confirmation (trust policy): calls via API token are rejected with trust_requires_human unless the tenant sets this action to auto.";
 
 const config = {
   baseUrl: "https://trafficlab.example.com",
@@ -34,6 +40,8 @@ const assignAction: CatalogAction = {
     additionalProperties: false,
   },
   sessionOnly: false,
+  trustDefault: "auto",
+  requiresHuman: false,
 };
 
 const createTokenAction: CatalogAction = {
@@ -46,6 +54,8 @@ const createTokenAction: CatalogAction = {
     additionalProperties: false,
   },
   sessionOnly: true,
+  trustDefault: "confirm",
+  requiresHuman: true,
 };
 
 const layerAction: CatalogAction = {
@@ -58,6 +68,8 @@ const layerAction: CatalogAction = {
     additionalProperties: false,
   },
   sessionOnly: false,
+  trustDefault: "confirm",
+  requiresHuman: true,
 };
 
 afterEach(() => {
@@ -101,6 +113,24 @@ describe("buildServer", () => {
       expect(tools[0]?.description).toContain("Role requirement");
       // The catalog JSON Schema is forwarded verbatim, not re-derived.
       expect(tools[0]?.inputSchema).toEqual(assignAction.inputSchema);
+    } finally {
+      await close();
+    }
+  });
+
+  it("appends the pinned trust note only to confirm actions", async () => {
+    const { sdk, close } = await connect([assignAction, layerAction]);
+    try {
+      const { tools } = await sdk.listTools();
+      const byName = new Map(tools.map((tool) => [tool.name, tool]));
+
+      const auto = byName.get("assignment_assign");
+      expect(auto?.description).toContain("Role requirement");
+      expect(auto?.description).not.toContain(TRUST_REQUIRES_HUMAN_NOTE);
+
+      const confirm = byName.get("layer_create");
+      expect(confirm?.description).toContain("Role requirement");
+      expect(confirm?.description).toContain(TRUST_REQUIRES_HUMAN_NOTE);
     } finally {
       await close();
     }
@@ -214,6 +244,42 @@ describe("buildServer", () => {
     } finally {
       await after.close();
     }
+  });
+
+  it("derives tool names with the same catalog rule as the hosted /api/mcp endpoint", async () => {
+    const catalog = [assignAction, createTokenAction, layerAction];
+    const { sdk, close } = await connect(catalog);
+    try {
+      const { tools } = await sdk.listTools();
+      // The hosted transport independently applies this same rule to the same
+      // catalog, so the two transports expose an identical name set.
+      const expected = catalog
+        .filter((action) => !action.sessionOnly)
+        .map((action) => action.name.replaceAll(".", "_"));
+
+      expect(tools.map((tool) => tool.name)).toEqual(expected);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("hosted transport parity", () => {
+  // The Worker cannot import this Node package, so the hosted transport
+  // duplicates the static text and the dot→underscore rule. This guard fails
+  // as soon as either copy drifts from stdio.
+  const hostedSource = readFileSync(
+    fileURLToPath(new URL("../../worker/src/mcp/http.ts", import.meta.url)),
+    "utf8",
+  );
+
+  it("keeps the stdio instructions and trust copy verbatim", () => {
+    expect(hostedSource).toContain(INSTRUCTIONS);
+    expect(hostedSource).toContain(TRUST_REQUIRES_HUMAN_NOTE);
+  });
+
+  it("uses the same dot→underscore tool-name rule", () => {
+    expect(hostedSource).toContain('actionName.replaceAll(".", "_")');
   });
 });
 
