@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M3）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /api/events` 别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。统计报告（显著性/SRM/guardrail/决策流）在 M4 落地，姐妹项目联动在 M5。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M4）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /api/events` 别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。M4 交付统计报告：主指标 uplift 与显著性（z 检验 / Welch t）、SRM、guardrail 判定与建议结论（`report.get` 实时计算）、报告快照刷新（`report.refresh` + Cron 每 30 分钟）、按动作的信任策略（`trust.get` / `trust.set`），以及实验详情报告区与列表告警徽标。姐妹项目联动在 M5。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 详细设计见 [docs/2026-12-05-traffic-lab-design.md](docs/2026-12-05-traffic-lab-design.md)。
 
@@ -37,7 +37,9 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | 聚合回传 | M3 已交付 | `event.backfill`（单批 ≤1000 行）；同 `batch_id` 覆盖写，重算重发不双计 |
 | 原始事件 Webhook | M3 已交付 | `event.setWebhook` / `event.getWebhook`；Queue 消费后 best-effort 转发，失败仅日志 |
 | 去重清理 | M3 已交付 | Cron `37 3 * * *` 每天清理 7 天前的 `event_dedup` 行，并写系统审计 |
-| 统计报告 | M4 计划 | 基于 rollup 的 uplift、显著性/SRM/guardrail 与决策流 |
+| 统计报告 | M4 已交付 | `report.get` 实时计算逐变体 uplift/显著性、SRM、guardrail 与建议结论；实验详情报告区展示，列表页显示 SRM/护栏告警徽标 |
+| 报告刷新 | M4 已交付 | `report.refresh` 手动刷新 + Cron `13,43 * * * *` 每 30 分钟刷新 running 实验快照；v1 每实验只保留最新一条快照 |
+| 信任策略 | M4 已交付 | `trust.get` / `trust.set` 逐动作 `auto` / `confirm`；v1 仅 Cron 的 `report.refresh` 按策略强制，其余动作暂作元数据（M6 enforcement） |
 | 姐妹项目联动 | M5 计划 | QueryJudge 逐变体测评、SearchBadcase 逐变体 badcase 对比 |
 
 ## 架构：命令层为中心
@@ -50,7 +52,7 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
   description: "...",              // 供 MCP / Agent 阅读
   input: z.object({ ... }),        // zod schema，同时用于校验与工具参数
   permission: { kind: "role", roles: [...] },
-  trustDefault: "auto" | "confirm",// M4+ 系统 Agent 信任策略元数据
+  trustDefault: "auto" | "confirm",// M4 信任策略元数据（v1 仅 report.refresh 强制）
   audit: { entity: "membership" },
   handler: async (ctx, input) => { ... },
 }
@@ -71,15 +73,15 @@ MCP server ───┘         （同一动作契约）              │
 - **多租户行级隔离**：所有业务表带 `tenant_id`，`Actor` 携带租户与角色；跨租户访问与不存在统一返回 `404`。
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
 - **认证**：登录会话存 KV（`tl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`tl_…`，只存哈希，每人上限 20 个有效 token，已撤销的不计入）。
-- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`；M3 增加 `metric.create` / `metric.list` / `metric.get` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach` 与 `event.ingest` / `event.backfill` / `event.setWebhook` / `event.getWebhook`。
-- **异步管线**：`event.ingest` 只做行级校验并把有效行投递到 Queue，不直接写 rollup；Queue consumer（`packages/worker/src/queues/event-ingest.ts`）负责去重、归属与聚合，Cron（`packages/worker/src/cron/cleanup.ts`）负责过期去重记录清理。`POST /api/events` 是 `event.ingest` 的薄别名，校验、权限、审计与响应完全一致。
+- **已注册动作**：M1 交付 `token.create` / `token.list` / `token.revoke` 与 `member.invite` / `member.list` / `member.resetPassword` / `member.disable`；M2 增加 `layer.create` / `layer.list` / `layer.get` / `layer.delete`、`experiment.create` / `experiment.list` / `experiment.get` / `experiment.update` / `experiment.delete` / `experiment.start` / `experiment.pause` / `experiment.resume` / `experiment.conclude` / `experiment.archive`，以及 `assignment.config` / `assignment.assign`；M3 增加 `metric.create` / `metric.list` / `metric.get` / `metric.update` / `metric.delete` / `metric.attach` / `metric.detach` 与 `event.ingest` / `event.backfill` / `event.setWebhook` / `event.getWebhook`；M4 增加 `report.get` / `report.refresh` 与 `trust.get` / `trust.set`。
+- **异步管线**：`event.ingest` 只做行级校验并把有效行投递到 Queue，不直接写 rollup；Queue consumer（`packages/worker/src/queues/event-ingest.ts`）负责去重、归属与聚合，Cron（`packages/worker/src/cron/cleanup.ts`）负责过期去重记录清理，另一个 Cron（`packages/worker/src/cron/report-refresh.ts`）每 30 分钟刷新 running 实验的报告快照。`POST /api/events` 是 `event.ingest` 的薄别名，校验、权限、审计与响应完全一致。
 
 仓库结构：
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、事件 Queue 消费者与 Cron 清理 |
-| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验、指标库与分配 Playground |
+| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、事件 Queue 消费者、统计报告计算与 Cron（去重清理 / 报告快照） |
+| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI，含分层、实验与统计报告、指标库与分配 Playground |
 | `packages/sdk` | `@trafficlab/sdk`：零运行时依赖的 TypeScript 本地分桶 SDK |
 | `packages/mcp` | `@trafficlab/mcp`：stdio MCP server，启动时从动作目录生成工具 |
 | `bucketing-vectors` | 冻结的跨语言测试向量（`v1.json`，100 组） |
@@ -129,7 +131,7 @@ pnpm --filter worker dev
 pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 ```
 
-首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。M1–M3 没有 secrets，本地开发无需创建 `.dev.vars`；后续里程碑引入姐妹项目连接器后再用 `wrangler secret put` 配置加密主密钥。
+首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。M1–M4 没有 secrets，本地开发无需创建 `.dev.vars`；后续里程碑引入姐妹项目连接器后再用 `wrangler secret put` 配置加密主密钥。
 
 ## 部署
 
@@ -158,10 +160,12 @@ bash packages/worker/scripts/deploy.sh
 | D1 数据库 | `DB` / `trafficlab` | 业务数据（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create trafficlab` |
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
 | Queue | `EVENTS_QUEUE` / `event-ingest` | 事件上报缓冲；producer 与 consumer 同队列（`max_batch_size = 10`、`max_retries = 3`） | `wrangler queues create event-ingest` |
-| Cron Trigger | `37 3 * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行 | `wrangler.toml` 的 `[triggers]`，部署后自动生效 |
+| Cron Trigger | `37 3 * * *`、`13,43 * * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行；每小时 :13 / :43 刷新 running 实验的报告快照 | `wrangler.toml` 的 `[triggers]`，部署后自动生效 |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
 
 > **Cron 去重清理**：`wrangler.toml` 声明 `crons = ["37 3 * * *"]`，Cloudflare 每天 03:37 UTC 触发 `packages/worker/src/cron/cleanup.ts`。它按 500 行一批删除 `created_at` 早于 7 天（`604800` 秒）的 `event_dedup` 记录，并在 `audit_logs` 写一条 `system.dedup_cleanup` 审计（`tenant_id = "system"`，记录删除行数）。该清理只影响去重窗口，不删除 rollup；Cron 无需额外资源或手动配置。
+>
+> **Cron 报告快照**：同一 `[triggers]` 还声明 `"13,43 * * * *"`，每小时 :13 / :43 UTC 触发 `packages/worker/src/cron/report-refresh.ts`，为所有租户的 running 实验重算并写入最新报告快照（详见「[刷新机制](#刷新机制)」）。它不写审计，也不影响 rollup 与事件管线。
 
 ### CI 自动部署
 
@@ -336,13 +340,14 @@ curl -sS https://trafficlab.example.com/api/events \
 | `day` | string | 是 | UTC 日期 `YYYY-MM-DD`（会校验真实日历日） |
 | `numerator` | number | 是 | 有限数值 |
 | `denominator` | number | 是 | 有限数值 |
+| `sum_squares` | number | 否 | `mean` 指标的数值行平方和 Σx²，用于 Welch t 显著性；缺省为 `0`（该行 `mean` 显著性不可检验，不会伪造方差） |
 
 **覆盖写与 `written` 口径**：
 
 - 同一 `batch_id` 重发是**覆盖写**（`ON CONFLICT DO UPDATE`，用新值替换旧值），因此「重算 → 用同一 `batch_id` 重发」是幂等的，不会双计。**覆盖只作用于本批实际提交的键**：若重算后某些 `(experiment, variant, metric, day)` 键消失，旧批次遗留的对应行不会被自动删除。
-- 不同 `batch_id` 是不同的 `source`，报告层（M4）会**跨 source 求和**；对同一份数据换一个 `batch_id` 重发会重复计数。`event.ingest` 的实时聚合单独存于 `source = "ingest"`，与回传数据相加。
+- 不同 `batch_id` 是不同的 `source`，报告层会**跨 source 求和**；对同一份数据换一个 `batch_id` 重发会重复计数。`event.ingest` 的实时聚合单独存于 `source = "ingest"`，与回传数据相加。
 - 响应中的 `written` 是**去重后的 rollup 键数**，不是提交行数：同一批次内 `(experiment_id, variant_key, metric_id, day)` 完全相同的多行会合并，最后一行生效（末值覆盖），只计一次。
-- `invalid` / `invalid_samples` 与事件上报同构（最多回显 3 条）。回传错误码：`invalid_row`、`missing_experiment_id`、`invalid_variant_key`、`missing_metric_id`、`invalid_day`、`invalid_numerator`、`invalid_denominator`、`unknown_experiment`、`unknown_metric`。
+- `invalid` / `invalid_samples` 与事件上报同构（最多回显 3 条）。回传错误码：`invalid_row`、`missing_experiment_id`、`invalid_variant_key`、`missing_metric_id`、`invalid_day`、`invalid_numerator`、`invalid_denominator`、`invalid_sum_squares`、`unknown_experiment`、`unknown_metric`。
 
 ```bash
 curl -sS https://trafficlab.example.com/api/actions/event.backfill \
@@ -385,17 +390,196 @@ curl -sS https://trafficlab.example.com/api/actions/event.backfill \
 | `count` | `event_name` 的事件计数 | `denominator_event` 的事件计数（默认 `exposure`） | 人均次数 = count / 曝光计数 |
 | `mean` | `event_name` 且 `props[value_path]`（默认 `value`）为数值的取值之和 | 参与求和的数值事件行数 | 客单价、时长等连续值均值 |
 
-> **count v1 近似声明**：`count` 的分母使用 `exposure` **事件计数**近似「曝光 unit 数」。同一 unit 在同一天多次曝光会重复进入分母，因此 `count / denominator` 是近似的「人均次数」；按 unit 去重的精确口径在 backlog，M3 不提供。`rate` 的分子分母都是事件计数，不受该近似影响。
+> **count v1 近似声明**：`count` 的分母使用 `exposure` **事件计数**近似「曝光 unit 数」。同一 unit 在同一天多次曝光会重复进入分母，因此 `count / denominator` 是近似的「人均次数」；按 unit 去重的精确口径在 backlog，v1 不提供。`rate` 的分子分母都是事件计数，不受该近似影响。
 
 补充语义：
 
-- 聚合在 Queue consumer 内按事件时间写入 `rollups`，键为 `(experiment, variant_key, metric, day, source)`，日边界固定 UTC；`ingest` 行累加，`backfill` 行覆盖，报告层（M4）按设计跨 source 求和。
+- 聚合在 Queue consumer 内按事件时间写入 `rollups`，键为 `(experiment, variant_key, metric, day, source)`，日边界固定 UTC；`ingest` 行累加，`backfill` 行覆盖，报告层跨 source 求和。
 - `rate` / `count` 对每个事件检查 `event_name` 与 `denominator_event`，分别给分子、分母加 1（同一事件可以同时命中两者）；`mean` 只累计数值行，缺失或非数值（含字符串数字）的行被忽略。
-- **方差累加（M4 起）**：`mean` 在 `rollups.sum_squares` 中与分子同步累加 `x²`，报告层据此用 `s² = sum_squares / n - mean²` 计算方差并做 Welch t 检验；M4 之前写入的旧 rollup 行该列为 `0`，其 `mean` 显著性报告为 `null`（不可检验），需回填或重新聚合后才可用。
+- **方差累加（M4 起）**：`mean` 在 `rollups.sum_squares` 中与分子同步累加 `x²`，报告层据此用**无偏样本方差** `s² = (Σx² − n·mean²) / (n − 1)` 做 Welch t 检验；M4 之前写入的旧 rollup 行该列为 `0`，其 `mean` 显著性报告为 `null`（不可检验），需重新聚合，或用 `event.backfill` 补录 `sum_squares` 后才可用。
 - `denominator_event` 与 `value_path` 建指标时可覆盖，分别默认 `exposure` 与 `props.value`；事件映射字段（`event_name` / `aggregation` / `denominator_event` / `value_path`）创建后不可修改——`metric.update` 只允许改名称、方向与 guardrail，避免静默改变已有 rollup 的含义。
 - 实验一旦挂载指标就恰好有一个主指标：首个挂载自动成为主指标，之后 `metric.attach` 可显式提升并原子降级旧主指标；直接 detach 主指标返回 `409 primary_detach_blocked`。指标被实验挂载或已有历史 rollup 时不可删除（`409 metric_in_use`）。
-- `direction` 为 `higher_better` / `lower_better`，`is_guardrail` 标记护栏指标；两者在 M3 只做元数据，显著性/guardrail 判定与报告计算在 M4。
-- 指标值目前只写入 rollup，**M3 没有报告查询端点或报告 UI**；数据从接入当天起持续累积，供 M4 报告消费。
+- `direction` 为 `higher_better` / `lower_better`，`is_guardrail` 标记护栏指标；从 M4 起两者参与报告中的 guardrail 判定与建议结论（见「[统计报告](#统计报告)」）。
+- 指标值写入 rollup 后即可被报告消费：`report.get` 实时读取，`report.refresh` / Cron 写入快照；数据从接入当天起持续累积，没有单独的「开启报告」步骤。
+
+### 统计报告
+
+M4 起，实验详情页的「统计报告」区由 `report.get` **实时**计算并展示；实验列表页的告警徽标读取最近一次报告快照。实时报告与快照刷新共用唯一的计算入口 `computeReport`，不存在两套口径。
+
+#### 报告口径
+
+| `aggregation` | 显著性方法 | 说明 |
+| --- | --- | --- |
+| `rate` / `count` | 双侧两比例 z 检验（pooled SE） | 以 `is_control` 变体为基准；`p < 0.05` 记为显著 |
+| `mean` | Welch t 检验（Welch–Satterthwaite 自由度） | 方差用**无偏样本方差** `s² = (Σx² − n·mean²) / (n − 1)`；`n < 2`、方差非正或存量行 `sum_squares = 0` 时 p 值为 `null`（不可检验），**不会**伪造统计量 |
+
+- 显著阈值统一为双侧 `p < 0.05`。任一分母为 0 → `value = null`、显著性 `null`；对照组是基准，不与自身比较，`uplift_abs` / `uplift_rel` / `p_value` 均为 `null`、`significant = false`。
+- `mean` 的 `sum_squares` 从 M4 起由 Queue consumer 在聚合时同步累加（见「指标口径」）；M4 之前写入的旧 rollup 行该列为 `0`，这类 `mean` 指标的显著性为 `null`，需重新聚合，或用 `event.backfill` 补录 `sum_squares` 后才可检验。
+- `count` 的分母仍是 `exposure` **事件计数**的 v1 近似（见「指标口径」的 count v1 近似声明），报告中的 uplift 与显著性也继承该近似，不是按 unit 去重的精确人均值。
+- rollup 键不含 `config_version`，**v1 不按配置版本切片**。报告只标注当前 `config_version`（该实验最大的配置版本），跨版本的数据合并计算；需要逐版本对比时请按版本拆分实验，或参考版本历史时间戳人工解读。
+
+**SRM（Sample Ratio Mismatch）**
+
+- **观测值** = 各变体的曝光计数，取自**单个规范的 exposure 指标**：实验挂载的指标中第一个（按挂载时间，`metric_id` 破同秒并列）`aggregation` 为 `rate` / `count` 且 `denominator_event` 为 `exposure`（省略该字段或显式写 `"exposure"` 等价）的指标分母。挂载多个 exposure 指标时只计一次，不会按挂载数重复累加。
+- **期望份额** = 变体子区间长度在实验区间内归一化。`unallocated = "control"` 时未覆盖段并入对照组；`unallocated = "none"` 时未覆盖段不计入，只对已覆盖变体归一。零宽变体不参与 SRM。
+- 卡方检验，`df = 参与变体数 − 1`；`p < 0.05` → `breached: true`。没有满足条件的 exposure 指标（或没有任何曝光观测）时 `available: false`，不产生 SRM 告警。
+
+**Guardrail 判定**
+
+`is_guardrail` 指标在某非对照变体上**同时**满足以下条件才记为 `breached: true`：
+
+1. p 值存在且 `< 0.05`（两侧检验）；
+2. 方向违背：`higher_better` 显著下降，或 `lower_better` 显著上升。
+
+值相等、分母为 0、或不可检验时都不算 breach。v1 的 guardrail 只产生告警与报告结论，**不会自动暂停实验**。
+
+**建议结论（固定优先级）**
+
+| 优先级 | 条件 | `type` | 文案 |
+| --- | --- | --- | --- |
+| 1 | SRM breached | `investigate` | 数据异常：分流比例与期望不符，建议排查分流与埋点 |
+| 2 | 任一 guardrail breached | `rollback` | 护栏指标 `<name>` 显著恶化，建议回滚 |
+| 3 | 存在非对照变体主指标显著更优（p<0.05 且方向 better），且无 guardrail breach | `rollout` | 变体 `<key>` 主指标显著优于对照（uplift rel x%），建议放量；`variant_key` 取相对 uplift 最大者 |
+| 4 | 主指标所有非对照变体都显著更差 | `rollback` | 主指标显著恶化，建议回滚 |
+| 5 | 其余 | `extend` | 证据不足，建议延长实验/继续观察 |
+
+建议结论只是「建议」，不会自动执行状态变更；最终的 `rollout` / `rollback` / `extend` 决策仍由 `experiment.conclude` 记录。
+
+#### report.get 响应示例
+
+`report.get` 对所有已认证角色开放，入参 `{ experiment_id }`。实验不存在或跨租户返回 `404 not_found`，未挂载指标返回 `400 no_metrics`。
+
+```bash
+curl -sS https://trafficlab.example.com/api/actions/report.get \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{"experiment_id":"<experiment-id>"}'
+```
+
+```json
+{
+  "experiment_id": "exp_checkout_20261201",
+  "status": "running",
+  "config_version": 3,
+  "day_range": { "start": "2026-12-01", "end": "2026-12-05" },
+  "primary_metric_id": "metric_checkout_rate",
+  "variants": [
+    {
+      "key": "control",
+      "name": "对照",
+      "is_control": true,
+      "metrics": [
+        {
+          "metric_id": "metric_checkout_rate",
+          "name": "下单转化率",
+          "aggregation": "rate",
+          "direction": "higher_better",
+          "is_guardrail": false,
+          "is_primary": true,
+          "value": 0.1,
+          "numerator": 100,
+          "denominator": 1000,
+          "uplift_abs": null,
+          "uplift_rel": null,
+          "p_value": null,
+          "significant": false
+        }
+      ]
+    },
+    {
+      "key": "treatment",
+      "name": "实验组",
+      "is_control": false,
+      "metrics": [
+        {
+          "metric_id": "metric_checkout_rate",
+          "name": "下单转化率",
+          "aggregation": "rate",
+          "direction": "higher_better",
+          "is_guardrail": false,
+          "is_primary": true,
+          "value": 0.12,
+          "numerator": 120,
+          "denominator": 1000,
+          "uplift_abs": 0.02,
+          "uplift_rel": 0.2,
+          "p_value": 0.1529,
+          "significant": false
+        }
+      ]
+    }
+  ],
+  "srm": {
+    "available": true,
+    "chi2": 0,
+    "df": 1,
+    "p": 1,
+    "breached": false,
+    "expected": [
+      { "variant_key": "control", "share": 0.5 },
+      { "variant_key": "treatment", "share": 0.5 }
+    ],
+    "observed": [
+      { "variant_key": "control", "count": 1000 },
+      { "variant_key": "treatment", "count": 1000 }
+    ]
+  },
+  "guardrails": [],
+  "alerts": [],
+  "suggested_conclusion": {
+    "type": "extend",
+    "text": "证据不足，建议延长实验/继续观察"
+  },
+  "computed_at": "2026-12-05T08:00:00.000Z"
+}
+```
+
+- `variants[].metrics[]` 覆盖实验挂载的**全部**指标（主指标与 guardrail 都在内）；零流量变体也会以 `denominator = 0`、`value = null` 出现。
+- `guardrails[]` 每个元素对应「一个 guardrail 指标 × 一个非对照变体」，字段为 `metric_id`、`name`、`variant_key`、`direction`、`control_value`、`variant_value`、`p_value`、`breached`。
+- `alerts[]` 是紧凑告警列表：SRM 异常为 `{ "type": "srm_breached", "text": "分流比例与期望不符" }`；guardrail 为 `{ "type": "guardrail_breached", "text": "...", "metric_id": "...", "variant_key": "..." }`。同一份 `alerts` 会写入快照，供列表页徽标使用。
+- `computed_at` 是本次实时计算的 ISO 时间戳。
+
+#### 刷新机制
+
+报告采用「实时 + 快照」双轨：
+
+- **实时（权威）**：`report.get` 每次请求都直接读 rollup 现算，不读快照，因此打开/刷新页面就能看到最新数据；也没有「必须先刷新」的前置条件。
+- **快照（列表徽标）**：`report.refresh` 与 Cron 共用 `refreshReportSnapshot`，把完整 `ReportPayload` 和紧凑 `alerts` 写入 `report_snapshots`。`experiment.list` 的告警徽标只读快照，所以两次刷新之间最多滞后一个 Cron 周期（约 30 分钟）；需要最新结论时以 `report.get` 为准。
+- **Cron**：`wrangler.toml` 的 `"13,43 * * * *"` 每 30 分钟触发 `packages/worker/src/cron/report-refresh.ts`，为**所有租户**的 `running` 实验刷新快照；单个实验失败只记录日志、不影响其余实验。`paused` / `concluded` / `archived` 实验不会被 Cron 刷新，其快照停留在最后一次 running 状态，除非手动刷新。
+- **手动刷新**：实验详情页报告区的「刷新报告」按钮先调用 `report.refresh`（带 `experiment_id`），成功后重新拉取 `report.get`。仅 `tenant_admin` / `experimenter` 可调用；无挂载指标时按钮禁用。
+- **刷新范围**：`report.refresh` 带 `experiment_id` 时只刷新该实验（允许任意状态，便于手动补算），返回 `{ "refreshed": 1, "failed": 0 }`；不带 `experiment_id` 时刷新本租户全部 running 实验，返回批量计数 `{ "refreshed": N, "failed": M }`。未知/跨租户 id 返回 `404 not_found`。
+- **快照保留（v1）**：每个实验只保留**最新一条**快照（同一 D1 batch 内先删后插），没有历史快照列表；历史留存进 backlog。
+
+#### 信任策略
+
+信任策略按动作配置 `auto` / `confirm`，默认值即配置。租户可用 `trust.set` 覆盖默认值，`trust.get` 读取合并后的生效映射。
+
+| 动作 | 默认 |
+| --- | --- |
+| `report.refresh` | `auto` |
+| `assignment.assign` | `auto` |
+| `experiment.conclude` | `confirm` |
+| `experiment.start` | `confirm` |
+| `experiment.pause` | `confirm` |
+| `experiment.resume` | `confirm` |
+| `experiment.archive` | `confirm` |
+
+```bash
+# 任意已认证成员读取生效映射
+curl -sS https://trafficlab.example.com/api/actions/trust.get \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" -d '{}'
+# → { "policies": { "report.refresh": "auto", "experiment.start": "confirm", ... } }
+
+# 仅 tenant_admin：覆盖单个动作
+curl -sS https://trafficlab.example.com/api/actions/trust.set \
+  -H "Authorization: Bearer tl_..." \
+  -H "Content-Type: application/json" \
+  -d '{"action":"report.refresh","mode":"confirm"}'
+# → { "ok": true }
+```
+
+`trust.set` 的 `mode` 只能是 `auto` / `confirm`，写入后立即对未来请求生效。**v1 只有 `report.refresh` 会真正读取该策略**：设为 `confirm` 时，Cron 会跳过该租户的定时快照刷新（手动刷新不受影响）；其余动作的映射目前仅作为元数据暴露给 MCP / Agent 与后续里程碑，不会改变动作行为——全量 enforcement 属 M6 backlog。
 
 ### 事件 Webhook 转发
 
@@ -454,7 +638,7 @@ env = { TRAFFICLAB_BASE_URL = "https://trafficlab.example.com", TRAFFICLAB_API_T
 
 > 当前 `@trafficlab/mcp` 也是 workspace 私有包（`private: true`），尚未发布到 npm。本地联调先执行 `pnpm --filter @trafficlab/mcp build`，再把上面的 `npx -y @trafficlab/mcp` 换成 `node /path/to/TrafficLab/packages/mcp/dist/index.js`；发布到 npm 后 `npx` 命令即可直接使用。
 
-**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M3 可直接使用 `layer_list`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign`、`metric_create`、`metric_attach`、`event_ingest`、`event_backfill` 等工具。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
+**工具从 catalog 动态生成**：server 启动时调用 `GET /api/actions-catalog`，读取当前 Worker 的动作目录；每个非 session-only 动作注册为一个工具，工具名为动作名把 `.` 换成 `_`（如 `assignment.assign` → `assignment_assign`），参数 schema 直接来自动作的 zod 定义。新增动作无需改 MCP 包；token 管理（`token.*`）只允许浏览器 session，因此不会出现在工具列表。M4 可直接使用 `layer_list`、`experiment_create`、`experiment_start`、`assignment_config`、`assignment_assign`、`metric_create`、`metric_attach`、`event_ingest`、`event_backfill`、`report_get`、`report_refresh`、`trust_get`、`trust_set` 等工具。完整工具、错误码与排障见 [packages/mcp/README.md](packages/mcp/README.md)。
 
 ## 开发与验证
 
@@ -466,13 +650,18 @@ pnpm --filter @trafficlab/sdk build                  # SDK 产物（dist/）
 pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/）
 ```
 
-## 已知限制（M3）
+## 已知限制（M4）
 
-- 事件已可上报并聚合，但数据只写进 rollup；**M3 没有报告查询端点或报告 UI**，uplift、显著性、SRM、guardrail 判定与决策流仍属 M4。
+- 报告 v1 每个实验只保留**最新一条**快照，没有历史快照列表；列表页徽标读快照，最多滞后约一个 Cron 周期（30 分钟）。需要最新结论时请以实时 `report.get` 为准。
+- Cron 只刷新 `running` 实验；`paused` / `concluded` / `archived` 实验的快照停留在最后一次运行态，除非手动调用 `report.refresh`。
+- `mean` 显著性依赖 `rollups.sum_squares`：M4 之前写入的存量 rollup 该列为 `0`，这些指标的 p 值为 `null`（不可检验），需重新聚合或用 `event.backfill` 补录 `sum_squares` 后才可用。
+- 报告不按配置版本切片：rollup 键不含 `config_version`，跨版本数据合并计算，报告只标注当前版本号。
+- SRM 的观测值取自单个规范 exposure 指标（首个挂载、`aggregation` 为 `rate`/`count` 且 `denominator_event` 为 `exposure`）；没有这类指标或没有任何曝光观测时 `available: false`，需先挂载一个以 `exposure` 为分母的指标。
+- guardrail 在 v1 只产生告警与建议结论，不会自动暂停/回滚实验。
+- 信任策略在 v1 只有 Cron 的 `report.refresh` 真正读取（`confirm` → 跳过该租户）；其他动作的 `auto` / `confirm` 映射目前仅作元数据，全量 enforcement 属 M6 backlog。
 - 事件链路在 dedup 认领之后是 **at-most-once**：已认领的 `event_id` 在 7 天去重窗口内不会被重新聚合（即使本次投递后续失败），因此认领后任何失败都会永久花掉该事件；`event_id` 未认领到的事件（包括认领中途失败后的分片）以及未携带 `event_id` 的事件仍会在重试时处理，后者可能 at-least-once 重复计数。需要强对账时请用 `event_id` 在接收侧兜底。
 - `count` 的分母用 `exposure` 事件计数近似曝光 unit 数，同一 unit 多次曝光会重复计数；按 unit 去重的精确口径在 backlog。
 - 原始事件不落 D1；webhook 是 best-effort（10 秒超时、失败仅日志、不重试），接收方需按 `event_id` 幂等。
-- rollup 键不含 `config_version`，v1 不做逐版本切片；`config_version` 仅随事件透传。
 - assignment API 与 Playground 是纯读、无副作用；是否重新记录曝光由接入方通过事件上报自行决定，assignment 本身不会自动写曝光。
 - 只有 `status = "running"` 的实验参与分配（assignment / SDK / Playground）；事件归属在缺少显式 `variant_id` 时也只对 running 实验现算，显式且命中变体 key 的 `variant_id` 不受此限。`experiment.archive` 会释放区间并保留历史，只有 `experiment.delete` 才会真正删除实验及其变体/配置版本。
 - SDK 目前仅提供 TypeScript，且一个 `TrafficLabClient` 对应一个 layer；配置通过拉取 + 轮询更新，没有 server push。SDK 不包含事件上报方法，接入方需按本文档自行 POST 事件。
