@@ -1,5 +1,6 @@
 import { writeAuditLog } from "../audit/log";
 import type { DrizzleDb } from "../db/client";
+import { resolveTrust } from "../domain/trust";
 import { getAction } from "./registry";
 import { ActionError, type ActionContext, type Actor } from "./types";
 
@@ -58,6 +59,16 @@ export async function dispatchAction(
     if (def.permission.sessionOnly && actor.authMethod === "token") {
       throw new ActionError(403, "session_required");
     }
+  }
+
+  // A machine credential may never satisfy a "confirm" action: confirmation is
+  // a human decision. Only token actors pay the extra policy lookup; cookie
+  // sessions keep executing every action they are authorized for.
+  if (
+    actor.authMethod === "token" &&
+    (await resolveTrust(base.db, actor.tenantId, def)) === "confirm"
+  ) {
+    throw new ActionError(403, "trust_requires_human");
   }
 
   const ctx: ActionContext = {
