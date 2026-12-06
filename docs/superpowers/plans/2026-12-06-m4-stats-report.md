@@ -149,7 +149,7 @@ it("z test matches reference", () => {
 **Interfaces:**
 - Produces：
   - `computeReport(db, experimentId): Promise<ReportPayload>`（Task 6 report.get 直接复用；payload = Global Constraints 响应形状的 variants/srm/guardrails/alerts/suggested_conclusion/computed_at 全集）
-  - `report.refresh`（permission `[tenant_admin, experimenter]`，trustDefault `"auto"`）：input `{ experiment_id?: string }` → `{ refreshed: number }`；无 id 时刷新全部 running 实验；写 reportSnapshots（payload + alerts）。
+  - `report.refresh`（permission `[tenant_admin, experimenter]`，trustDefault `"auto"`）：input `{ experiment_id?: string }` → `{ refreshed: number, failed: number }`（fix round 1 修订——手动 refresh-all 逐实验错误隔离，失败计数而非中止）；无 id 时刷新全部 running 实验；写 reportSnapshots（payload + alerts）。
   - trustPolicies（tenantId, action, mode enum(auto,confirm)，PK(tenant_id, action)）；`trust.get`（任意已认证）→ `{ policies: Record<action, mode> }`（默认映射合并租户覆盖）；`trust.set`（`[tenant_admin]`）input `{ action: string, mode: "auto"|"confirm" }` → `{ ok: true }`。
   - Cron `report-refresh`：每 30 分对所有 running 实验执行 refresh；`report.refresh` 策略 = confirm → 跳过并日志。
 - Consumes: Task 3/4、M1 命令层、M3 Cron 模式。
