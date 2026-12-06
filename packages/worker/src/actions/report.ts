@@ -1,0 +1,171 @@
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import {
+  experiments,
+  trustPolicies,
+  type TrustMode,
+} from "../db/schema";
+import { refreshReportSnapshot } from "../reports/compute";
+import {
+  ActionError,
+  defineAction,
+  type Permission,
+} from "./types";
+
+/**
+ * Pinned trust defaults. Tenant rows override individual actions; everything
+ * else falls back to this map.
+ */
+export const DEFAULT_TRUST_POLICIES = {
+  "report.refresh": "auto",
+  "assignment.assign": "auto",
+  "experiment.conclude": "confirm",
+  "experiment.start": "confirm",
+  "experiment.pause": "confirm",
+  "experiment.resume": "confirm",
+  "experiment.archive": "confirm",
+} as const satisfies Record<string, TrustMode>;
+
+/** Merge a tenant's overrides over the pinned defaults. */
+export function mergeTrustPolicies(
+  overrides: Array<{ action: string; mode: TrustMode }>,
+): Record<string, TrustMode> {
+  const policies: Record<string, TrustMode> = { ...DEFAULT_TRUST_POLICIES };
+  for (const override of overrides) {
+    policies[override.action] = override.mode;
+  }
+  return policies;
+}
+
+/** Manual refreshes are writer actions; reads are open to every member. */
+const reportRefreshPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin", "experimenter"],
+};
+
+const trustReadPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin", "experimenter", "viewer"],
+};
+
+const trustWritePermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin"],
+};
+
+const reportRefreshInputSchema = z.object({
+  experiment_id: z.string().optional(),
+});
+
+const trustGetInputSchema = z.object({});
+
+const trustSetInputSchema = z.object({
+  action: z.string().trim().min(1),
+  mode: z.enum(["auto", "confirm"]),
+});
+
+/**
+ * Recompute one experiment's report and persist its snapshot. With no id,
+ * refresh every running experiment in the caller's tenant; paused experiments
+ * are intentionally left alone (their snapshot reflects the last running
+ * state until the next manual refresh).
+ */
+export const reportRefresh = defineAction<
+  z.infer<typeof reportRefreshInputSchema>,
+  { refreshed: number }
+>({
+  name: "report.refresh",
+  description:
+    "Recompute report snapshots for one experiment or every running experiment in the tenant.",
+  input: reportRefreshInputSchema,
+  permission: reportRefreshPermission,
+  trustDefault: "auto",
+  audit: { entity: "report" },
+  handler: async (ctx, input) => {
+    const tenantId = ctx.actor.tenantId;
+
+    if (input.experiment_id !== undefined) {
+      const [experiment] = await ctx.db
+        .select({ id: experiments.id })
+        .from(experiments)
+        .where(
+          and(
+            eq(experiments.id, input.experiment_id),
+            eq(experiments.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+      if (experiment === undefined) {
+        throw new ActionError(404, "not_found");
+      }
+
+      await refreshReportSnapshot(ctx.db, experiment.id);
+      return { refreshed: 1 };
+    }
+
+    const running = await ctx.db
+      .select({ id: experiments.id })
+      .from(experiments)
+      .where(
+        and(
+          eq(experiments.tenantId, tenantId),
+          eq(experiments.status, "running"),
+        ),
+      )
+      .orderBy(experiments.createdAt, experiments.id);
+
+    let refreshed = 0;
+    for (const experiment of running) {
+      await refreshReportSnapshot(ctx.db, experiment.id);
+      refreshed += 1;
+    }
+    return { refreshed };
+  },
+});
+
+/** Any authenticated member sees the effective policy map. */
+export const trustGet = defineAction<
+  z.infer<typeof trustGetInputSchema>,
+  { policies: Record<string, TrustMode> }
+>({
+  name: "trust.get",
+  description: "Get the tenant's effective trust policy map.",
+  input: trustGetInputSchema,
+  permission: trustReadPermission,
+  trustDefault: "auto",
+  audit: { entity: "trust", mode: "summary" },
+  handler: async (ctx) => {
+    const overrides = await ctx.db
+      .select({ action: trustPolicies.action, mode: trustPolicies.mode })
+      .from(trustPolicies)
+      .where(eq(trustPolicies.tenantId, ctx.actor.tenantId));
+
+    return { policies: mergeTrustPolicies(overrides) };
+  },
+});
+
+/** Only tenant admins may change a trust policy. */
+export const trustSet = defineAction<
+  z.infer<typeof trustSetInputSchema>,
+  { ok: true }
+>({
+  name: "trust.set",
+  description: "Override one action's trust mode for the tenant.",
+  input: trustSetInputSchema,
+  permission: trustWritePermission,
+  trustDefault: "auto",
+  audit: { entity: "trust" },
+  handler: async (ctx, input) => {
+    const tenantId = ctx.actor.tenantId;
+
+    await ctx.db
+      .insert(trustPolicies)
+      .values({ tenantId, action: input.action, mode: input.mode })
+      .onConflictDoUpdate({
+        target: [trustPolicies.tenantId, trustPolicies.action],
+        set: { mode: input.mode },
+      });
+
+    return { ok: true };
+  },
+});

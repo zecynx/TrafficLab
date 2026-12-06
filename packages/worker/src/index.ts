@@ -8,7 +8,12 @@ import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
 import { eventRoutes } from "./routes/events";
 import { handleScheduledCleanup } from "./cron/cleanup";
+import { handleScheduledReportRefresh } from "./cron/report-refresh";
 import { handleEventIngestBatch } from "./queues/event-ingest";
+
+/** Keep in sync with [[triggers]] crons in wrangler.toml. */
+export const CLEANUP_CRON = "37 3 * * *";
+export const REPORT_REFRESH_CRON = "13,43 * * * *";
 
 const app = new Hono<AppEnv>();
 
@@ -64,8 +69,20 @@ export default {
     return handleEventIngestBatch(batch, env);
   },
   // Workers exposes `waitUntil` on the execution context (third argument), not
-  // on the scheduled controller. The waitUntil keeps the cleanup alive past the
-  // handler's return.
-  scheduled: (_controller, env, ctx) =>
-    ctx.waitUntil(handleScheduledCleanup(env)),
+  // on the scheduled controller. The waitUntil keeps the job alive past the
+  // handler's return. Each trigger maps to its own job so a cleanup run never
+  // waits on a report refresh (and vice versa).
+  scheduled: (controller, env, ctx) => {
+    if (controller.cron === REPORT_REFRESH_CRON) {
+      ctx.waitUntil(handleScheduledReportRefresh(env));
+      return;
+    }
+    if (controller.cron === CLEANUP_CRON) {
+      ctx.waitUntil(handleScheduledCleanup(env));
+      return;
+    }
+    ctx.waitUntil(
+      Promise.all([handleScheduledCleanup(env), handleScheduledReportRefresh(env)]),
+    );
+  },
 } satisfies ExportedHandler<Env>;

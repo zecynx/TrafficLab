@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  primaryKey,
   real,
   sqliteTable,
   text,
@@ -296,4 +297,22 @@ export const reportSnapshots = sqliteTable(
       t.computedAt,
     ),
   ],
+);
+
+const trustModeValues = ["auto", "confirm"] as const;
+
+export type TrustMode = (typeof trustModeValues)[number];
+
+/**
+ * Per-tenant trust policy overrides for system-agent actions. Absent rows fall
+ * back to the pinned default map; the primary key makes one mode per action.
+ */
+export const trustPolicies = sqliteTable(
+  "trust_policies",
+  {
+    tenantId: text("tenant_id").notNull(),
+    action: text("action").notNull(),
+    mode: text("mode", { enum: trustModeValues }).notNull().default("auto"),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.action] })],
 );

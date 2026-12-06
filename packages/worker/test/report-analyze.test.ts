@@ -270,6 +270,31 @@ describe("suggestConclusion", () => {
     expect(result.text).toContain("30%");
   });
 
+  it("omits relative uplift from the rollout text when control value is zero", () => {
+    const result = suggestConclusion({
+      ...base,
+      primary: {
+        controlValue: 0,
+        variants: [
+          {
+            key: "treatment-a",
+            value: 0.02,
+            p: 0.01,
+            direction: "higher_better",
+            upliftRel: null,
+          },
+        ],
+      },
+    });
+
+    expect(result.type).toBe("rollout");
+    expect(result.variant_key).toBe("treatment-a");
+    expect(result.text).toContain("treatment-a");
+    expect(result.text).toContain("建议放量");
+    expect(result.text).not.toContain("uplift rel");
+    expect(result.text).not.toContain("—");
+  });
+
   it("rolls back when every non-control variant is significantly worse", () => {
     const result = suggestConclusion({
       ...base,

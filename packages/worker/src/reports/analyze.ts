@@ -307,12 +307,17 @@ export function suggestConclusion(input: ConclusionInput): Conclusion {
       }
     }
 
+    // Relative uplift is undefined when the control value is zero; omit the
+    // parenthetical rather than rendering "uplift rel —".
     const rel = best.upliftRel;
-    const percent = rel !== null && Number.isFinite(rel) ? formatUplift(rel) : "—";
+    const relText =
+      rel !== null && Number.isFinite(rel)
+        ? `（uplift rel ${formatUplift(rel)}）`
+        : "";
     return {
       type: "rollout",
       variant_key: best.key,
-      text: `变体 ${best.key} 主指标显著优于对照（uplift rel ${percent}），建议放量`,
+      text: `变体 ${best.key} 主指标显著优于对照${relText}，建议放量`,
     };
   }
 
