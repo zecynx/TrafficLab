@@ -266,6 +266,86 @@ describe("experiment.qj.configure", () => {
     expect(afterDisable).toHaveLength(2);
   });
 
+  it("enables successfully with link_id = null when no QueryJudge link exists", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+
+    // No `link.create` call: there is no QueryJudge link to bind yet.
+    const res = await configureQj(cookie, {
+      experiment_id: experimentId,
+      enabled: true,
+      queries_csv: QUERIES_CSV,
+      variant_data: variantData(),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+
+    const [config] = await db
+      .select()
+      .from(experimentLinks)
+      .where(eq(experimentLinks.experimentId, experimentId));
+    expect(config?.qjEnabled).toBe(true);
+    expect(config?.linkId).toBeNull();
+  });
+
+  it("binds the earliest-created QueryJudge link when several exist", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+    const firstLinkId = await makeQjLink(cookie);
+    const secondLinkId = await makeQjLink(cookie);
+
+    // `created_at` has second granularity, so pin distinct values to make the
+    // creation order deterministic rather than depending on same-second ids.
+    await db
+      .update(linkConfigs)
+      .set({ createdAt: new Date("2026-01-01T00:00:00Z") })
+      .where(eq(linkConfigs.id, firstLinkId));
+    await db
+      .update(linkConfigs)
+      .set({ createdAt: new Date("2026-01-02T00:00:00Z") })
+      .where(eq(linkConfigs.id, secondLinkId));
+
+    const res = await configureQj(cookie, {
+      experiment_id: experimentId,
+      enabled: true,
+      queries_csv: QUERIES_CSV,
+      variant_data: variantData(),
+    });
+    expect(res.status).toBe(200);
+
+    const [config] = await db
+      .select()
+      .from(experimentLinks)
+      .where(eq(experimentLinks.experimentId, experimentId));
+    expect(config?.linkId).toBe(firstLinkId);
+  });
+
+  it("rejects a duplicate variant_key and writes nothing", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+
+    const res = await configureQj(cookie, {
+      experiment_id: experimentId,
+      enabled: true,
+      queries_csv: QUERIES_CSV,
+      variant_data: [variantData()[0]!, variantData()[0]!, variantData()[1]!],
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid_params" });
+
+    // Validation runs before any write, so no partial configuration lands.
+    const configs = await db
+      .select()
+      .from(experimentLinks)
+      .where(eq(experimentLinks.experimentId, experimentId));
+    expect(configs).toHaveLength(0);
+    const data = await db
+      .select()
+      .from(variantQjData)
+      .where(eq(variantQjData.experimentId, experimentId));
+    expect(data).toHaveLength(0);
+  });
+
   it("requires queries_csv when enabled", async () => {
     const cookie = await register();
     const experimentId = await makeExperiment(cookie);
@@ -500,7 +580,7 @@ describe("qjClient", () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ round: { id: "round-1", status: "draft" } }),
     );
-    const round = await client.get<{ round: QjRound }>("/api/rounds/round-1");
+    const round = await client.get<QjRound>("/api/rounds/round-1");
     expect(round.round).toMatchObject({ id: "round-1", status: "draft" });
 
     const [getUrl, getInit] = fetchMock.mock.calls[0]! as [string, RequestInit];
@@ -511,7 +591,7 @@ describe("qjClient", () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ round: { id: "round-2", status: "draft" } }),
     );
-    const created = await client.post<{ round: QjRound }>(
+    const created = await client.post<QjRound>(
       "/api/projects/demo/rounds",
       { name: "Checkout", judging: { mode: "llm_panel" } },
     );

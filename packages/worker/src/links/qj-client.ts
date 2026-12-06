@@ -22,12 +22,25 @@ export class QjClientError extends Error {
   }
 }
 
-/** Round creation envelope: `{ round: { id, status, ... } }` (spike A). */
-export interface QjRound {
+/**
+ * Inner round object carried by the round envelope (spike A). Prefer
+ * `QjRound` when typing a client response; use this only when extracting the
+ * nested `round` value.
+ */
+export interface QjRoundBody {
   id: string;
   status: string;
   name?: string;
   judging?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/**
+ * Round creation/read envelope: `{ round: { id, status, ... } }` (spike A),
+ * matching the envelope-level shape of `QjProgress` and `QjMetrics`.
+ */
+export interface QjRound {
+  round: QjRoundBody;
   [key: string]: unknown;
 }
 
