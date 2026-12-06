@@ -9,6 +9,7 @@ import {
 import {
   computeReport,
   refreshReportSnapshot,
+  ReportNoMetricsError,
   ReportTargetNotFoundError,
   type ReportPayload,
 } from "../reports/compute";
@@ -17,6 +18,7 @@ import {
   defineAction,
   type Permission,
 } from "./types";
+import { listActions } from "./registry";
 
 /**
  * Pinned trust defaults. Tenant rows override individual actions; everything
@@ -117,7 +119,19 @@ export const reportRefresh = defineAction<
         throw new ActionError(404, "not_found");
       }
 
-      await refreshReportSnapshot(ctx.db, experiment.id);
+      // An explicit single-experiment refresh mirrors report.get: an experiment
+      // with nothing to report on is rejected rather than snapshotted empty.
+      try {
+        await refreshReportSnapshot(ctx.db, experiment.id);
+      } catch (error) {
+        if (error instanceof ReportNoMetricsError) {
+          throw new ActionError(400, "no_metrics");
+        }
+        if (error instanceof ReportTargetNotFoundError) {
+          throw new ActionError(404, "not_found");
+        }
+        throw error;
+      }
       return { refreshed: 1, failed: 0 };
     }
 
@@ -239,6 +253,14 @@ export const trustSet = defineAction<
   audit: { entity: "trust" },
   handler: async (ctx, input) => {
     const tenantId = ctx.actor.tenantId;
+
+    // Trust overrides may only target a real command-layer action. The action
+    // registry is the authoritative allow-list (defaults are a subset of it),
+    // so an unknown name is a client error instead of an inert row.
+    const registered = new Set(listActions().map((action) => action.name));
+    if (!registered.has(input.action)) {
+      throw new ActionError(400, "invalid_params");
+    }
 
     await ctx.db
       .insert(trustPolicies)

@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `report_snapshots_experiment_id_unique` ON `report_snapshots` (`experiment_id`);

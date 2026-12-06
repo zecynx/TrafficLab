@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createExperiment as createExperimentAction,
@@ -375,6 +375,95 @@ describe("layer allocation guard", () => {
       .from(experiments)
       .where(eq(experiments.id, stale.id));
     expect(row).toEqual({ name: "After", rangeStart: 4000, rangeEnd: 7000 });
+  });
+
+  it("does not write stale variant sub-ranges when a variant-only update races a reallocation", async () => {
+    const cookie = await register();
+    const { tenantId, userId } = await tenantAndUser();
+    const layerId = await makeLayer(cookie);
+    const created = await createExperimentBody(cookie, layerId, {
+      traffic_share: 0.2,
+    });
+
+    // A concurrent structural update moves the experiment from [0, 2000) to
+    // [4000, 7000), re-tiles its variants for that range, and bumps the layer
+    // version after the handler has read its inputs.
+    const racingDb = withPreBatch(db, async () => {
+      await db.batch([
+        db
+          .update(experiments)
+          .set({ rangeStart: 4000, rangeEnd: 7000 })
+          .where(eq(experiments.id, created.id)),
+        db
+          .update(variants)
+          .set({ subStart: 4000, subEnd: 5500 })
+          .where(
+            and(
+              eq(variants.experimentId, created.id),
+              eq(variants.key, "control"),
+            ),
+          ),
+        db
+          .update(variants)
+          .set({ subStart: 5500, subEnd: 7000 })
+          .where(
+            and(
+              eq(variants.experimentId, created.id),
+              eq(variants.key, "treatment"),
+            ),
+          ),
+        db
+          .update(layers)
+          .set({ allocationVersion: sql`${layers.allocationVersion} + 1` })
+          .where(eq(layers.id, layerId)),
+      ]);
+    });
+
+    const ctx = actionContext(racingDb, tenantId, userId);
+    await expect(
+      updateExperimentAction.handler(ctx, {
+        id: created.id,
+        variants: [
+          {
+            key: "control",
+            name: "Control",
+            share: 0.6,
+            payload: {},
+            is_control: true,
+          },
+          {
+            key: "treatment",
+            name: "Treatment",
+            share: 0.4,
+            payload: {},
+            is_control: false,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "allocation_conflict" });
+
+    // Whichever write won, the committed variant sub-ranges must stay inside
+    // the committed experiment range — never stale [0, 2000) coordinates over
+    // a [4000, 7000) range (which would leave traffic unallocated).
+    const [row] = await db
+      .select({ rangeStart: experiments.rangeStart, rangeEnd: experiments.rangeEnd })
+      .from(experiments)
+      .where(eq(experiments.id, created.id));
+    expect(row).toEqual({ rangeStart: 4000, rangeEnd: 7000 });
+
+    const variantRows = await db
+      .select({
+        key: variants.key,
+        subStart: variants.subStart,
+        subEnd: variants.subEnd,
+      })
+      .from(variants)
+      .where(eq(variants.experimentId, created.id))
+      .orderBy(asc(variants.subStart));
+    expect(variantRows).toEqual([
+      { key: "control", subStart: 4000, subEnd: 5500 },
+      { key: "treatment", subStart: 5500, subEnd: 7000 },
+    ]);
   });
 
   it("does not cascade a delete once the experiment left draft or archived", async () => {

@@ -6,7 +6,7 @@ import {
   regularizedIncompleteGamma,
   regularizedIncompleteGammaQ,
 } from "../src/stats/special";
-import { chiSquare, welchTTest, zTestTwoProps } from "../src/stats/tests";
+import { chiSquare, poissonRateTest, welchTTest, zTestTwoProps } from "../src/stats/tests";
 import { uplift } from "../src/stats/uplift";
 
 /**
@@ -80,6 +80,33 @@ describe("zTestTwoProps", () => {
 
   it("returns p = 1 for identical zero proportions (zero pooled variance)", () => {
     const r = zTestTwoProps(0, 1000, 0, 1000);
+    expect(r.z).toBe(0);
+    expect(r.p).toBe(1);
+  });
+});
+
+describe("poissonRateTest", () => {
+  it("compares rates above 1 with a hand-computed Poisson z", () => {
+    // v1 = 2.0, v2 = 2.4 over 1,000 exposures each:
+    // SE = sqrt(2/1000 + 2.4/1000) = 0.0663324958...
+    // z = (2.0 - 2.4) / SE = -6.0302268...
+    // two-sided p = 2·Φ(−|z|) = 1.6372965e-9.
+    const r = poissonRateTest(2.0, 1000, 2.4, 1000);
+    const standardError = Math.sqrt(2.0 / 1000 + 2.4 / 1000);
+    const z = (2.0 - 2.4) / standardError;
+    expect(r.z).toBeCloseTo(z, 12);
+    expect(r.p).toBeCloseTo(1.6372965205846413e-9, 12);
+  });
+
+  it("is two-sided and direction-agnostic", () => {
+    const forward = poissonRateTest(2.0, 1000, 2.4, 1000);
+    const backward = poissonRateTest(2.4, 1000, 2.0, 1000);
+    expect(backward.z).toBeCloseTo(-forward.z, 12);
+    expect(backward.p).toBeCloseTo(forward.p, 12);
+  });
+
+  it("returns p = 1 for identical zero rates", () => {
+    const r = poissonRateTest(0, 1000, 0, 1000);
     expect(r.z).toBe(0);
     expect(r.p).toBe(1);
   });

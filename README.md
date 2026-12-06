@@ -396,7 +396,7 @@ curl -sS https://trafficlab.example.com/api/actions/event.backfill \
 
 - 聚合在 Queue consumer 内按事件时间写入 `rollups`，键为 `(experiment, variant_key, metric, day, source)`，日边界固定 UTC；`ingest` 行累加，`backfill` 行覆盖，报告层跨 source 求和。
 - `rate` / `count` 对每个事件检查 `event_name` 与 `denominator_event`，分别给分子、分母加 1（同一事件可以同时命中两者）；`mean` 只累计数值行，缺失或非数值（含字符串数字）的行被忽略。
-- **方差累加（M4 起）**：`mean` 在 `rollups.sum_squares` 中与分子同步累加 `x²`，报告层据此用**无偏样本方差** `s² = (Σx² − n·mean²) / (n − 1)` 做 Welch t 检验；M4 之前写入的旧 rollup 行该列为 `0`，其 `mean` 显著性报告为 `null`（不可检验），需重新聚合，或用 `event.backfill` 补录 `sum_squares` 后才可用。
+- **方差累加（M4 起）**：`mean` 在 `rollups.sum_squares` 中与分子同步累加 `x²`，报告层据此用**无偏样本方差** `s² = (Σx² − n·mean²) / (n − 1)` 做 Welch t 检验；M4 之前写入的旧 rollup 行该列为 `0`。只要某变体的 `mean` 数据中混有这类旧行（`sum_squares = 0` 且分子非 0），该变体参与的比较就一律报告为 `null`（不可检验）——混合新旧行会低估方差、伪造显著性；需重新聚合，或用 `event.backfill` 补录 `sum_squares` 后才可用。
 - `denominator_event` 与 `value_path` 建指标时可覆盖，分别默认 `exposure` 与 `props.value`；事件映射字段（`event_name` / `aggregation` / `denominator_event` / `value_path`）创建后不可修改——`metric.update` 只允许改名称、方向与 guardrail，避免静默改变已有 rollup 的含义。
 - 实验一旦挂载指标就恰好有一个主指标：首个挂载自动成为主指标，之后 `metric.attach` 可显式提升并原子降级旧主指标；直接 detach 主指标返回 `409 primary_detach_blocked`。指标被实验挂载或已有历史 rollup 时不可删除（`409 metric_in_use`）。
 - `direction` 为 `higher_better` / `lower_better`，`is_guardrail` 标记护栏指标；从 M4 起两者参与报告中的 guardrail 判定与建议结论（见「[统计报告](#统计报告)」）。
@@ -410,11 +410,13 @@ M4 起，实验详情页的「统计报告」区由 `report.get` **实时**计�
 
 | `aggregation` | 显著性方法 | 说明 |
 | --- | --- | --- |
-| `rate` / `count` | 双侧两比例 z 检验（pooled SE） | 以 `is_control` 变体为基准；`p < 0.05` 记为显著 |
-| `mean` | Welch t 检验（Welch–Satterthwaite 自由度） | 方差用**无偏样本方差** `s² = (Σx² − n·mean²) / (n − 1)`；`n < 2`、方差非正或存量行 `sum_squares = 0` 时 p 值为 `null`（不可检验），**不会**伪造统计量 |
+| `rate` | 双侧两比例 z 检验（pooled SE） | 比例型指标，合法值在 `[0, 1]`；以 `is_control` 变体为基准，`p < 0.05` 记为显著。值 > 1 或 pooled SE ≤ 0（如两端都在 0% / 100%）时不可检验 → `p = null` |
+| `count` | 双侧 Poisson 率检验：`z = (v1 − v2) / sqrt(v1/n1 + v2/n2)` | 次数 / 曝光（人均次数）**可以大于 1**，按 Poisson 方差 `v/n` 比较；以对照组为基准，`p < 0.05` 记为显著 |
+| `mean` | Welch t 检验（Welch–Satterthwaite 自由度） | 方差用**无偏样本方差** `s² = (Σx² − n·mean²) / (n − 1)`；`n < 2`、方差非正，或任一变体混有存量 `sum_squares = 0` 且分子非 0 的行时 p 值为 `null`（不可检验），**不会**伪造统计量 |
 
 - 显著阈值统一为双侧 `p < 0.05`。任一分母为 0 → `value = null`、显著性 `null`；对照组是基准，不与自身比较，`uplift_abs` / `uplift_rel` / `p_value` 均为 `null`、`significant = false`。
-- `mean` 的 `sum_squares` 从 M4 起由 Queue consumer 在聚合时同步累加（见「指标口径」）；M4 之前写入的旧 rollup 行该列为 `0`，这类 `mean` 指标的显著性为 `null`，需重新聚合，或用 `event.backfill` 补录 `sum_squares` 后才可检验。
+- `mean` 的 `sum_squares` 从 M4 起由 Queue consumer 在聚合时同步累加（见「指标口径」）；M4 之前写入的旧 rollup 行该列为 `0`。若某变体的 `mean` 数据混有这类旧行，该指标一律视为不可检验（`p = null`），不会用被低估的方差伪造显著性；需重新聚合或用 `event.backfill` 补录 `sum_squares` 后才可检验。
+- `rate` 的分子与分母都应是事件计数，合法比例在 `[0, 1]`；出现 > 1（或 pooled SE ≤ 0）说明口径不一致，报告将其视为不可检验（`p = null`），不输出误导性的“不显著”。`count` 不受此限：它按 Poisson 率比较，值可以大于 1。
 - `count` 的分母仍是 `exposure` **事件计数**的 v1 近似（见「指标口径」的 count v1 近似声明），报告中的 uplift 与显著性也继承该近似，不是按 unit 去重的精确人均值。
 - rollup 键不含 `config_version`，**v1 不按配置版本切片**。报告只标注当前 `config_version`（该实验最大的配置版本），跨版本的数据合并计算；需要逐版本对比时请按版本拆分实验，或参考版本历史时间戳人工解读。
 
@@ -579,7 +581,7 @@ curl -sS https://trafficlab.example.com/api/actions/trust.set \
 # → { "ok": true }
 ```
 
-`trust.set` 的 `mode` 只能是 `auto` / `confirm`，写入后立即对未来请求生效。**v1 只有 `report.refresh` 会真正读取该策略**：设为 `confirm` 时，Cron 会跳过该租户的定时快照刷新（手动刷新不受影响）；其余动作的映射目前仅作为元数据暴露给 MCP / Agent 与后续里程碑，不会改变动作行为——全量 enforcement 属 M6 backlog。
+`trust.set` 的 `mode` 只能是 `auto` / `confirm`，`action` 必须是动作目录中已注册的动作名（默认映射是其子集）；未知动作返回 `400 invalid_params`，不会写入无效策略。写入后立即对未来请求生效。**v1 只有 `report.refresh` 会真正读取该策略**：设为 `confirm` 时，Cron 会跳过该租户的定时快照刷新（手动刷新不受影响）；其余动作的映射目前仅作为元数据暴露给 MCP / Agent 与后续里程碑，不会改变动作行为——全量 enforcement 属 M6 backlog。
 
 ### 事件 Webhook 转发
 
@@ -654,7 +656,7 @@ pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/
 
 - 报告 v1 每个实验只保留**最新一条**快照，没有历史快照列表；列表页徽标读快照，最多滞后约一个 Cron 周期（30 分钟）。需要最新结论时请以实时 `report.get` 为准。
 - Cron 只刷新 `running` 实验；`paused` / `concluded` / `archived` 实验的快照停留在最后一次运行态，除非手动调用 `report.refresh`。
-- `mean` 显著性依赖 `rollups.sum_squares`：M4 之前写入的存量 rollup 该列为 `0`，这些指标的 p 值为 `null`（不可检验），需重新聚合或用 `event.backfill` 补录 `sum_squares` 后才可用。
+- `mean` 显著性依赖 `rollups.sum_squares`：M4 之前写入的存量 rollup 该列为 `0`。任一变体混有这类旧行（`sum_squares = 0` 且分子非 0）时，该 `mean` 指标的 p 值为 `null`（不可检验），不会因低估方差而伪造成显著；需重新聚合或用 `event.backfill` 补录 `sum_squares` 后才可用。
 - 报告不按配置版本切片：rollup 键不含 `config_version`，跨版本数据合并计算，报告只标注当前版本号。
 - SRM 的观测值取自单个规范 exposure 指标（首个挂载、`aggregation` 为 `rate`/`count` 且 `denominator_event` 为 `exposure`）；没有这类指标或没有任何曝光观测时 `available: false`，需先挂载一个以 `exposure` 为分母的指标。
 - guardrail 在 v1 只产生告警与建议结论，不会自动暂停/回滚实验。

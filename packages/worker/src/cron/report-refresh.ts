@@ -7,7 +7,7 @@ import {
   type TrustMode,
 } from "../db/schema";
 import type { Env } from "../env";
-import { refreshReportSnapshot } from "../reports/compute";
+import { refreshReportSnapshot, ReportNoMetricsError } from "../reports/compute";
 
 export interface ReportRefreshStats {
   refreshed: number;
@@ -64,6 +64,14 @@ export async function handleScheduledReportRefresh(
       await refreshReportSnapshot(db, experiment.id);
       stats.refreshed += 1;
     } catch (error) {
+      if (error instanceof ReportNoMetricsError) {
+        // Nothing to report on yet; do not persist an empty snapshot.
+        stats.skipped += 1;
+        console.log("report-refresh: skipped experiment with no metrics", {
+          experimentId: experiment.id,
+        });
+        continue;
+      }
       // A single malformed experiment must not stop the sweep.
       console.error("report-refresh: snapshot failed", {
         experimentId: experiment.id,

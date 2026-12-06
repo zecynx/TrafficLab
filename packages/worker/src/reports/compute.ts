@@ -12,7 +12,7 @@ import {
   type MetricAggregation,
   type MetricDirection,
 } from "../db/schema";
-import { welchTTest, zTestTwoProps } from "../stats/tests";
+import { poissonRateTest, welchTTest, zTestTwoProps } from "../stats/tests";
 import { uplift } from "../stats/uplift";
 import {
   computeSrm,
@@ -98,6 +98,18 @@ export class ReportTargetNotFoundError extends Error {
   }
 }
 
+/**
+ * Raised when refresh is asked to snapshot an experiment with no attached
+ * metrics. `report.get` rejects that case as `400 no_metrics`; the refresh
+ * paths skip it instead of persisting an empty report.
+ */
+export class ReportNoMetricsError extends Error {
+  constructor(experimentId: string) {
+    super(`experiment has no attached metrics: ${experimentId}`);
+    this.name = "ReportNoMetricsError";
+  }
+}
+
 interface LoadedMetric {
   metricId: string;
   name: string;
@@ -114,6 +126,8 @@ interface MetricAccumulator {
   denominator: number;
   /** Sum of squared values; only populated for `mean` metrics. */
   sumSquares: number;
+  /** Pre-M4 rows for this arm (see `VariantMetricSum.legacyRows`). */
+  legacyRows: number;
   value: number | null;
 }
 
@@ -121,6 +135,7 @@ const EMPTY_ACCUMULATOR: MetricAccumulator = {
   numerator: 0,
   denominator: 0,
   sumSquares: 0,
+  legacyRows: 0,
   value: null,
 };
 
@@ -152,9 +167,11 @@ function meanVariance(sample: MetricAccumulator): number {
  * variance reconstructed from `sum_squares`.
  *
  * Mean metrics are untestable (null) when either arm has fewer than two value
- * rows or a non-positive variance (including old rollups whose sum_squares is
- * still 0). This mirrors the degenerate-input semantics used elsewhere in the
- * report layer instead of inventing a statistic.
+ * rows, a non-positive variance, or any pre-M4 `sum_squares` row. Mixed
+ * legacy/new rows must not be summed: the legacy rows contribute 0 to Σx², so
+ * treating the total as a real variance would understate it and fabricate
+ * significance. This mirrors the degenerate-input semantics used elsewhere in
+ * the report layer instead of inventing a statistic.
  */
 function significanceFor(
   aggregation: MetricAggregation,
@@ -166,6 +183,7 @@ function significanceFor(
 
   if (aggregation === "mean") {
     if (control.denominator < 2 || variant.denominator < 2) return null;
+    if (control.legacyRows > 0 || variant.legacyRows > 0) return null;
     const controlVariance = meanVariance(control);
     const variantVariance = meanVariance(variant);
     if (!(controlVariance > 0) || !(variantVariance > 0)) return null;
@@ -180,6 +198,32 @@ function significanceFor(
     );
     return Number.isFinite(result.p) ? result.p : null;
   }
+
+  if (aggregation === "count") {
+    // Count metrics are rates (count / exposure) and routinely exceed 1, so the
+    // proportion z test is invalid; compare them as Poisson rates instead.
+    const result = poissonRateTest(
+      control.value,
+      control.denominator,
+      variant.value,
+      variant.denominator,
+    );
+    return Number.isFinite(result.p) ? result.p : null;
+  }
+
+  // `rate` is a proportion. A value outside [0, 1] means the rollup is not a
+  // proportion at all (or the exposure denominator is wrong), and a pooled SE
+  // of zero (only possible at 0% or 100%) cannot support a z statistic: both
+  // are untestable rather than p = 1.
+  if (control.value > 1 || variant.value > 1) return null;
+  if (control.value < 0 || variant.value < 0) return null;
+  const pooled =
+    (control.value * control.denominator + variant.value * variant.denominator) /
+    (control.denominator + variant.denominator);
+  const standardError = Math.sqrt(
+    pooled * (1 - pooled) * (1 / control.denominator + 1 / variant.denominator),
+  );
+  if (!(standardError > 0) || !Number.isFinite(standardError)) return null;
 
   const result = zTestTwoProps(
     control.value,
@@ -349,11 +393,13 @@ export async function computeReport(
         numerator: 0,
         denominator: 0,
         sumSquares: 0,
+        legacyRows: 0,
       };
       byMetric.set(metric.metricId, {
         numerator: sum.numerator,
         denominator: sum.denominator,
         sumSquares: sum.sumSquares,
+        legacyRows: sum.legacyRows,
         value: metricValue(metric.aggregation, sum.numerator, sum.denominator),
       });
     }
@@ -553,26 +599,52 @@ export async function computeReport(
 
 /**
  * Recompute and persist the experiment's snapshot. v1 keeps only the latest
- * snapshot (the list badge and manual refresh share one row); the delete and
- * insert are one D1 batch so a failed write cannot leave the experiment
- * snapshotless.
+ * snapshot per experiment: the unique `experiment_id` index plus
+ * `ON CONFLICT DO UPDATE` guarantees "one snapshot per experiment" even if two
+ * refreshes race. An experiment with no attached metrics is skipped (raised as
+ * `ReportNoMetricsError`) rather than persisted as an empty report, matching
+ * `report.get`'s `no_metrics` semantics.
  */
 export async function refreshReportSnapshot(
   db: DrizzleDb,
   experimentId: string,
 ): Promise<ReportPayload> {
+  const [attached] = await db
+    .select({ id: experimentMetrics.id })
+    .from(experimentMetrics)
+    .where(eq(experimentMetrics.experimentId, experimentId))
+    .limit(1);
+  if (attached === undefined) {
+    const [experiment] = await db
+      .select({ id: experiments.id })
+      .from(experiments)
+      .where(eq(experiments.id, experimentId))
+      .limit(1);
+    if (experiment === undefined) {
+      throw new ReportTargetNotFoundError(experimentId);
+    }
+    throw new ReportNoMetricsError(experimentId);
+  }
+
   const payload = await computeReport(db, experimentId);
 
-  await db.batch([
-    db.delete(reportSnapshots).where(eq(reportSnapshots.experimentId, experimentId)),
-    db.insert(reportSnapshots).values({
+  await db
+    .insert(reportSnapshots)
+    .values({
       id: crypto.randomUUID(),
       experimentId,
       computedAt: new Date(payload.computed_at),
       payload,
       alerts: payload.alerts,
-    }),
-  ]);
+    })
+    .onConflictDoUpdate({
+      target: reportSnapshots.experimentId,
+      set: {
+        payload: sql`excluded.payload`,
+        alerts: sql`excluded.alerts`,
+        computedAt: sql`excluded.computed_at`,
+      },
+    });
 
   return payload;
 }

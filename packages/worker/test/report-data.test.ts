@@ -156,6 +156,7 @@ describe("loadVariantSums", () => {
       numerator: 12,
       denominator: 30,
       sumSquares: 75,
+      legacyRows: 0,
     });
 
     // Reading twice must be stable: the aggregation is read-only.
@@ -164,6 +165,42 @@ describe("loadVariantSums", () => {
       numerator: 12,
       denominator: 30,
       sumSquares: 75,
+      legacyRows: 0,
+    });
+  });
+
+  it("counts pre-M4 mean rows with a zero sum_squares accumulator", async () => {
+    const { tenantId, experimentId } = await seedExperiment();
+    const metricId = await seedMetric(tenantId, "mean");
+
+    // Legacy M3 row: numerator present, x² accumulator absent.
+    await addRollup({
+      experimentId,
+      variantKey: "control",
+      metricId,
+      source: "ingest",
+      numerator: 10,
+      denominator: 4,
+      sumSquares: 0,
+    });
+    // Post-M4 row with a real accumulator.
+    await addRollup({
+      experimentId,
+      variantKey: "control",
+      metricId,
+      source: "backfill:m4",
+      numerator: 12,
+      denominator: 4,
+      sumSquares: 30,
+    });
+
+    const sums = await loadVariantSums(db, experimentId);
+
+    expect(sums.get("control")?.get(metricId)).toEqual({
+      numerator: 22,
+      denominator: 8,
+      sumSquares: 30,
+      legacyRows: 1,
     });
   });
 
@@ -228,21 +265,27 @@ describe("loadVariantSums", () => {
       numerator: 3,
       denominator: 10,
       sumSquares: 0,
+      // Rate rows keep sum_squares = 0 by design; the legacy heuristic is only
+      // consulted for mean metrics, so a rate row is counted here but harmless.
+      legacyRows: 1,
     });
     expect(sums.get("treatment")?.get(rateMetricId)).toEqual({
       numerator: 8,
       denominator: 10,
       sumSquares: 0,
+      legacyRows: 1,
     });
     expect(sums.get("control")?.get(meanMetricId)).toEqual({
       numerator: 10,
       denominator: 2,
       sumSquares: 52,
+      legacyRows: 0,
     });
     expect(sums.get("treatment")?.get(meanMetricId)).toEqual({
       numerator: 6,
       denominator: 2,
       sumSquares: 20,
+      legacyRows: 0,
     });
   });
 

@@ -124,6 +124,7 @@ async function addRollup(
   numerator: number,
   denominator: number,
   sumSquares = 0,
+  source = "ingest",
 ): Promise<void> {
   await db.insert(rollups).values({
     id: crypto.randomUUID(),
@@ -131,7 +132,7 @@ async function addRollup(
     variantKey,
     metricId,
     day: DAY,
-    source: "ingest",
+    source,
     numerator,
     denominator,
     sumSquares,
@@ -534,6 +535,165 @@ describe("report.refresh", () => {
     expect((await refresh()).p_value).toBeNull();
   });
 
+  it("does not fabricate mean significance from mixed legacy and new sum_squares rows", async () => {
+    const scenario = await seedMeanScenario();
+
+    // Control mixes a legacy M3 row (no x² accumulator) with a post-M4 row.
+    // Treating the summed accumulator as a real variance would understate it
+    // and report a spurious significant difference against the treatment arm.
+    await addRollup(
+      scenario.experimentId,
+      "control",
+      scenario.metricId,
+      4,
+      4,
+      0,
+      "ingest",
+    );
+    await addRollup(
+      scenario.experimentId,
+      "control",
+      scenario.metricId,
+      40,
+      4,
+      400,
+      "backfill:m4",
+    );
+    // Treatment is fully post-M4 and clearly different (mean 25, s² 500/3).
+    await addRollup(
+      scenario.experimentId,
+      "treatment",
+      scenario.metricId,
+      100,
+      4,
+      3_000,
+    );
+
+    await dispatchAction(
+      base,
+      actor(scenario.tenantId, "tenant_admin"),
+      "report.refresh",
+      { experiment_id: scenario.experimentId },
+    );
+
+    const [snapshot] = await snapshotsFor(scenario.experimentId);
+    const payload = snapshot!.payload as any;
+    const treatment = payload.variants.find(
+      (variant: any) => variant.key === "treatment",
+    );
+    const metric = treatment.metrics.find(
+      (entry: any) => entry.metric_id === scenario.metricId,
+    );
+
+    // Mixed data is untestable, not "significant": p must be null.
+    expect(metric.value).toBe(25);
+    expect(metric.p_value).toBeNull();
+    expect(metric.significant).toBe(false);
+  });
+
+  it("keeps exactly one snapshot per experiment across repeated refreshes", async () => {
+    const scenario = await seedScenario();
+
+    await dispatchAction(
+      base,
+      actor(scenario.tenantId, "tenant_admin"),
+      "report.refresh",
+      { experiment_id: scenario.experimentId },
+    );
+    const [first] = await snapshotsFor(scenario.experimentId);
+    const firstTreatment = (first!.payload as any).variants.find(
+      (variant: any) => variant.key === "treatment",
+    );
+    expect(
+      firstTreatment.metrics.find(
+        (entry: any) => entry.metric_id === scenario.primaryMetricId,
+      ).value,
+    ).toBe(0.12);
+
+    // Change the underlying data, then refresh again. The unique
+    // experiment_id index + upsert must update the single row, not add one.
+    await db
+      .update(rollups)
+      .set({ numerator: 200 })
+      .where(
+        and(
+          eq(rollups.experimentId, scenario.experimentId),
+          eq(rollups.variantKey, "treatment"),
+          eq(rollups.metricId, scenario.primaryMetricId),
+        ),
+      );
+
+    await dispatchAction(
+      base,
+      actor(scenario.tenantId, "tenant_admin"),
+      "report.refresh",
+      { experiment_id: scenario.experimentId },
+    );
+
+    const snapshots = await snapshotsFor(scenario.experimentId);
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]!.id).toBe(first!.id);
+    const updatedTreatment = (snapshots[0]!.payload as any).variants.find(
+      (variant: any) => variant.key === "treatment",
+    );
+    expect(
+      updatedTreatment.metrics.find(
+        (entry: any) => entry.metric_id === scenario.primaryMetricId,
+      ).value,
+    ).toBe(0.2);
+  });
+
+  it("rejects a single experiment refresh with no metrics as 400 no_metrics", async () => {
+    const scenario = await seedScenario();
+    await db
+      .delete(experimentMetrics)
+      .where(eq(experimentMetrics.experimentId, scenario.experimentId));
+
+    await expect(
+      dispatchAction(
+        base,
+        actor(scenario.tenantId, "tenant_admin"),
+        "report.refresh",
+        { experiment_id: scenario.experimentId },
+      ),
+    ).rejects.toMatchObject({ status: 400, code: "no_metrics" });
+
+    expect(await snapshotsFor(scenario.experimentId)).toHaveLength(0);
+  });
+
+  it("counts a running experiment with no metrics as failed instead of snapshotting it", async () => {
+    const tenantId = await seedTenant();
+    const withMetrics = await seedScenario({ tenantId });
+    const noMetrics = await seedScenario({ tenantId });
+    await db
+      .delete(experimentMetrics)
+      .where(eq(experimentMetrics.experimentId, noMetrics.experimentId));
+
+    const output = await dispatchAction(
+      base,
+      actor(tenantId, "tenant_admin"),
+      "report.refresh",
+      {},
+    );
+
+    expect(output).toEqual({ refreshed: 1, failed: 1 });
+    expect(await snapshotsFor(withMetrics.experimentId)).toHaveLength(1);
+    expect(await snapshotsFor(noMetrics.experimentId)).toHaveLength(0);
+  });
+
+  it("skips running experiments with no metrics in the cron sweep", async () => {
+    const scenario = await seedScenario();
+    await db
+      .delete(experimentMetrics)
+      .where(eq(experimentMetrics.experimentId, scenario.experimentId));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const output = await handleScheduledReportRefresh(testEnv);
+
+    expect(output).toEqual({ refreshed: 0, skipped: 1 });
+    expect(await snapshotsFor(scenario.experimentId)).toHaveLength(0);
+  });
+
   it("refreshes every running experiment in the tenant, skipping paused and other tenants", async () => {
     const tenantId = await seedTenant();
     const running = await seedScenario({ tenantId, status: "running" });
@@ -708,6 +868,23 @@ describe("trust policy", () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  it("rejects trust.set for an unregistered action as invalid_params", async () => {
+    const tenantId = await seedTenant();
+
+    await expect(
+      dispatchAction(base, actor(tenantId, "tenant_admin"), "trust.set", {
+        action: "experiment.teleport",
+        mode: "auto",
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_params" });
+
+    const rows = await db
+      .select()
+      .from(trustPolicies)
+      .where(eq(trustPolicies.tenantId, tenantId));
+    expect(rows).toHaveLength(0);
   });
 
   it("rejects trust.set from non-admin members", async () => {

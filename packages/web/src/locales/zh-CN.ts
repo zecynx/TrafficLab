@@ -522,6 +522,7 @@ export default {
     layer_name_taken: "该层名称已存在。",
     layer_in_use: "该层仍有实验，无法删除。",
     layer_full: "该层可用流量不足。",
+    allocation_conflict: "分配冲突，请重试——该层流量区间正被并发修改。",
     experiment_locked: "实验当前状态不允许修改。",
     invalid_status: "当前状态不允许该操作。",
     metric_name_taken: "该指标名称已存在。",

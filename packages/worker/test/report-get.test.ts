@@ -378,6 +378,91 @@ describe("report.get", () => {
     expect(report.suggested_conclusion.text).toContain("treatment");
   });
 
+  it("tests count metrics as Poisson rates when values exceed 1", async () => {
+    const scenario = await seedBase();
+    const primaryMetricId = await seedMetric(scenario.tenantId, {
+      aggregation: "count",
+    });
+    await attach(scenario.experimentId, primaryMetricId, true);
+
+    // 人均次数 can be > 1: 2.0 vs 2.4 events per exposure over 1,000 exposures.
+    // The old pooled-proportion test degenerates here (pooled > 1), so this
+    // pins the Poisson rate comparison z = (v1−v2)/sqrt(v1/n1+v2/n2).
+    await addRollup(scenario.experimentId, "control", primaryMetricId, 2_000, 1_000);
+    await addRollup(scenario.experimentId, "treatment", primaryMetricId, 2_400, 1_000);
+
+    const report = (await dispatchAction(
+      base,
+      actor(scenario.tenantId, "experimenter"),
+      "report.get",
+      { experiment_id: scenario.experimentId },
+    )) as any;
+
+    const treatment = report.variants.find((variant: any) => variant.key === "treatment");
+    const metric = treatment.metrics.find(
+      (entry: any) => entry.metric_id === primaryMetricId,
+    );
+    expect(metric).toMatchObject({
+      aggregation: "count",
+      value: 2.4,
+      numerator: 2_400,
+      denominator: 1_000,
+      significant: true,
+    });
+    expect(metric.p_value).toBeCloseTo(1.6372965205846413e-9, 12);
+  });
+
+  it("reports rate significance as null when a value exceeds 1", async () => {
+    const scenario = await seedBase();
+    const primaryMetricId = await seedMetric(scenario.tenantId);
+    await attach(scenario.experimentId, primaryMetricId, true);
+
+    // A rate is a proportion; 1.2 is not a valid rate, so the comparison must
+    // be untestable instead of producing a misleading pooled z statistic.
+    await addRollup(scenario.experimentId, "control", primaryMetricId, 500, 1_000);
+    await addRollup(scenario.experimentId, "treatment", primaryMetricId, 1_200, 1_000);
+
+    const report = (await dispatchAction(
+      base,
+      actor(scenario.tenantId, "experimenter"),
+      "report.get",
+      { experiment_id: scenario.experimentId },
+    )) as any;
+
+    const treatment = report.variants.find((variant: any) => variant.key === "treatment");
+    const metric = treatment.metrics.find(
+      (entry: any) => entry.metric_id === primaryMetricId,
+    );
+    expect(metric.value).toBeCloseTo(1.2, 10);
+    expect(metric.p_value).toBeNull();
+    expect(metric.significant).toBe(false);
+  });
+
+  it("reports rate significance as null when the pooled rate is at a boundary", async () => {
+    const scenario = await seedBase();
+    const primaryMetricId = await seedMetric(scenario.tenantId);
+    await attach(scenario.experimentId, primaryMetricId, true);
+
+    // Both arms at 100%: pooled SE = 0, so there is no z statistic. This must
+    // be null (untestable), not p = 1 ("not significant").
+    await addRollup(scenario.experimentId, "control", primaryMetricId, 1_000, 1_000);
+    await addRollup(scenario.experimentId, "treatment", primaryMetricId, 1_000, 1_000);
+
+    const report = (await dispatchAction(
+      base,
+      actor(scenario.tenantId, "experimenter"),
+      "report.get",
+      { experiment_id: scenario.experimentId },
+    )) as any;
+
+    const treatment = report.variants.find((variant: any) => variant.key === "treatment");
+    const metric = treatment.metrics.find(
+      (entry: any) => entry.metric_id === primaryMetricId,
+    );
+    expect(metric.p_value).toBeNull();
+    expect(metric.significant).toBe(false);
+  });
+
   it("annotates config_version with the current maximum version", async () => {
     const scenario = await seedBase();
     const primaryMetricId = await seedMetric(scenario.tenantId);

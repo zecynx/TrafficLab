@@ -299,6 +299,9 @@ export const reportSnapshots = sqliteTable(
     alerts: text("alerts", { mode: "json" }).notNull(),
   },
   (t) => [
+    // v1 keeps exactly one snapshot per experiment; the unique index makes the
+    // refresh upsert airtight instead of relying on the delete+insert batch.
+    uniqueIndex("report_snapshots_experiment_id_unique").on(t.experimentId),
     index("report_snapshots_experiment_id_computed_at_idx").on(
       t.experimentId,
       t.computedAt,

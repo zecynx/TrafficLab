@@ -28,6 +28,27 @@ export function zTestTwoProps(
 }
 
 /**
+ * Two-sided Poisson rate comparison for count metrics (`count / exposure`).
+ *
+ * Unlike a proportion, a count rate is not bounded by 1 ("人均次数"), so the
+ * pooled proportion z test degenerates there. A count rate's variance is
+ * `v / n` (Poisson), giving `SE = sqrt(v1/n1 + v2/n2)`. Identical zero rates
+ * have no observed difference, so they report p = 1 rather than NaN.
+ */
+export function poissonRateTest(
+  v1: number,
+  n1: number,
+  v2: number,
+  n2: number,
+): { z: number; p: number } {
+  const standardError = Math.sqrt(v1 / n1 + v2 / n2);
+  if (standardError === 0) return { z: 0, p: 1 };
+  const z = (v1 - v2) / standardError;
+  const p = 2 * normalCdf(-Math.abs(z));
+  return { z, p };
+}
+
+/**
  * Two-sided p-value for a t statistic with `df` degrees of freedom:
  * P(|T| >= |t|) = I_{df/(df + t^2)}(df/2, 1/2).
  */

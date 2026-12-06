@@ -704,6 +704,34 @@ export const updateExperiment = defineAction<
     let variantsChanged = false;
 
     if (input.variants !== undefined) {
+      if (!rangeChanged) {
+        // Variant sub-ranges are absolute bucket coordinates, so they are only
+        // valid for the exact range they were computed against. A concurrent
+        // structural update can move the experiment after the initial read
+        // above; re-read under the same seqlock order as the allocation path
+        // (version first, then data) so either we pick up the committed range
+        // or the guarded batch below fails with allocation_conflict.
+        layerVersion = await layerAllocationVersion(ctx, experiment.layerId);
+        const [current] = await ctx.db
+          .select({
+            rangeStart: experiments.rangeStart,
+            rangeEnd: experiments.rangeEnd,
+          })
+          .from(experiments)
+          .where(
+            and(
+              eq(experiments.id, experiment.id),
+              eq(experiments.tenantId, ctx.actor.tenantId),
+            ),
+          )
+          .limit(1);
+        if (current === undefined) {
+          throw new ActionError(404, "not_found");
+        }
+        rangeStart = current.rangeStart;
+        rangeEnd = current.rangeEnd;
+      }
+
       const ranges = subRanges(
         [rangeStart, rangeEnd],
         input.variants.map((variant) => variant.share),
@@ -748,9 +776,13 @@ export const updateExperiment = defineAction<
       rangeEnd,
     };
 
-    // Every write in the batch is gated by the same predicate, so a concurrent
-    // status transition (start/pause/conclude) or allocation in the layer makes
-    // the whole batch a no-op instead of letting the check-then-act race land.
+    // Writes that depend on the allocation snapshot (the range and/or the
+    // absolute variant sub-ranges) share one predicate, so a concurrent status
+    // transition (start/pause/conclude) or layer allocation turns the whole
+    // guarded batch into no-ops instead of letting the check-then-act race
+    // land. The experiment row update carries the same predicate whenever the
+    // sub-ranges are rewritten, which makes results[0] the signal that the
+    // guarded batch lost the race.
     const tenantId = ctx.actor.tenantId;
     const statusGuard = sql`EXISTS (
       SELECT 1 FROM experiments
@@ -758,10 +790,12 @@ export const updateExperiment = defineAction<
         AND tenant_id = ${tenantId}
         AND status IN ('draft', 'paused')
     )`;
-    // A version is only read when the range moves; `-1` can never match a real
-    // counter and keeps the SQL free of null binds if that ever changes.
+    const allocationGuarded = rangeChanged || input.variants !== undefined;
+    // The version is read whenever the range or the variant sub-ranges move;
+    // `-1` can never match a real counter and keeps the SQL free of null binds
+    // if that ever changes.
     const guardVersion = layerVersion ?? -1;
-    const allocationGuard = rangeChanged
+    const allocationGuard = allocationGuarded
       ? sql`${statusGuard} AND EXISTS (
           SELECT 1 FROM layers
           WHERE id = ${experiment.layerId}
@@ -775,7 +809,7 @@ export const updateExperiment = defineAction<
       eq(experiments.tenantId, tenantId),
       inArray(experiments.status, ["draft", "paused"]),
     ];
-    if (rangeChanged) {
+    if (allocationGuarded) {
       updateConditions.push(
         sql`EXISTS (
           SELECT 1 FROM layers
@@ -865,7 +899,7 @@ export const updateExperiment = defineAction<
     if (results[0]!.meta.changes === 0) {
       // Nothing was written. Distinguish a lost allocation race from the
       // experiment leaving draft/paused (or disappearing) after the read.
-      if (rangeChanged) {
+      if (allocationGuarded) {
         const [currentLayer] = await ctx.db
           .select({ version: layers.allocationVersion })
           .from(layers)

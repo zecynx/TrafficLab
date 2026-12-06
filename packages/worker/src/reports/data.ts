@@ -6,6 +6,14 @@ export interface VariantMetricSum {
   numerator: number;
   denominator: number;
   sumSquares: number;
+  /**
+   * Rows that predate the M4 `sum_squares` accumulator: `sum_squares = 0`
+   * while `numerator <> 0` is impossible for a post-M4 mean row (a non-zero
+   * numerator implies at least one non-zero value, hence Σx² > 0). Consulted
+   * only for `mean` metrics; any such row makes that arm untestable rather than
+   * understating its variance from mixed legacy/new data.
+   */
+  legacyRows: number;
 }
 
 /** variantKey → metricId → accumulated numerator/denominator/sumSquares. */
@@ -28,6 +36,12 @@ export async function loadVariantSums(
       numerator: sql<number>`sum(${rollups.numerator})`,
       denominator: sql<number>`sum(${rollups.denominator})`,
       sumSquares: sql<number>`sum(${rollups.sumSquares})`,
+      legacyRows: sql<number>`sum(
+        CASE
+          WHEN ${rollups.sumSquares} = 0 AND ${rollups.numerator} <> 0 THEN 1
+          ELSE 0
+        END
+      )`,
     })
     .from(rollups)
     .where(eq(rollups.experimentId, experimentId))
@@ -44,6 +58,7 @@ export async function loadVariantSums(
       numerator: Number(row.numerator ?? 0),
       denominator: Number(row.denominator ?? 0),
       sumSquares: Number(row.sumSquares ?? 0),
+      legacyRows: Number(row.legacyRows ?? 0),
     });
   }
   return sums;
