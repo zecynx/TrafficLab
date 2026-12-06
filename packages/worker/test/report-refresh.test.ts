@@ -408,10 +408,14 @@ describe("report.refresh", () => {
   it("computes Welch t significance for mean metrics from sum_squares", async () => {
     const scenario = await seedMeanScenario();
 
-    // Control: [1,2,3,4] → n=4, Σx=10, Σx²=30 → mean 2.5, s²=1.25.
+    // Control: [1,2,3,4] → n=4, Σx=10, Σx²=30 → mean 2.5,
+    // unbiased s²=(30−4·2.5²)/(4−1)=5/3≈1.66667.
     // Treatment: [3,4,5,6,7,8] → n=6, Σx=33, Σx²=199 → mean 5.5,
-    // s²=199/6 − 5.5²=2.91667. Welch t=3.357, df≈7.991, two-sided
-    // p≈0.009992 (independently hand-calculated from these inputs).
+    // unbiased s²=(199−6·5.5²)/(6−1)=17.5/5=3.5.
+    // Welch: v1=3.5/6=0.58333, v2=(5/3)/4=0.41667, SE=1 → t=3,
+    // df=1/(0.58333²/5+0.41667²/3)=135/17≈7.9412, two-sided
+    // p≈0.0172165 (independently verified by numeric integration and a
+    // continued-fraction incomplete-beta evaluation, not the implementation).
     await addRollup(
       scenario.experimentId,
       "control",
@@ -461,7 +465,7 @@ describe("report.refresh", () => {
     });
     expect(treatmentMetric.uplift_abs).toBeCloseTo(3, 10);
     expect(treatmentMetric.uplift_rel).toBeCloseTo(1.2, 10);
-    expect(treatmentMetric.p_value).toBeCloseTo(0.009992, 6);
+    expect(treatmentMetric.p_value).toBeCloseTo(0.0172165, 6);
 
     // The control arm is still the baseline for itself.
     expect(controlMetric.p_value).toBeNull();

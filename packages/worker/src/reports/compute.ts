@@ -124,19 +124,25 @@ const EMPTY_ACCUMULATOR: MetricAccumulator = {
 };
 
 /**
- * Variance of a mean metric from the additive accumulators:
- * `s² = sumSquares/n - mean²` (second moment minus squared first moment).
+ * Unbiased sample variance of a mean metric from the additive accumulators:
+ * `s² = (Σx² - n·mean²) / (n - 1)`.
+ *
+ * Dividing by `n - 1` (Bessel's correction) is required for Welch's t: the
+ * population second moment `Σx²/n - mean²` underestimates the sample variance
+ * by a factor of `(n - 1)/n`, which deflates p-values for small arms.
  *
  * Floating-point cancellation can make a constant series' variance a tiny
  * negative number; it is clamped to 0 so it is treated as untestable instead
  * of yielding an imaginary standard deviation. A missing/legacy
  * `sum_squares` (0 while the mean is non-zero) also clamps to 0 → untestable,
- * never a fabricated variance.
+ * never a fabricated variance. Fewer than two value rows cannot estimate a
+ * sample variance at all, so they also report 0.
  */
 function meanVariance(sample: MetricAccumulator): number {
-  if (sample.value === null || sample.denominator <= 0) return 0;
-  const secondMoment = sample.sumSquares / sample.denominator;
-  return Math.max(0, secondMoment - sample.value * sample.value);
+  if (sample.value === null || sample.denominator < 2) return 0;
+  const n = sample.denominator;
+  const sumSquaredDeviations = sample.sumSquares - n * sample.value * sample.value;
+  return Math.max(0, sumSquaredDeviations / (n - 1));
 }
 
 /**
