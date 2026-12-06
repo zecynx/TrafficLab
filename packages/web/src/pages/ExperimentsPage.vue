@@ -16,6 +16,13 @@ type ExperimentStatus =
   | "concluded"
   | "archived";
 
+interface ExperimentAlert {
+  type: "srm_breached" | "guardrail_breached";
+  text: string;
+  metric_id?: string;
+  variant_key?: string;
+}
+
 interface ExperimentSummary {
   id: string;
   layerId: string;
@@ -26,6 +33,8 @@ interface ExperimentSummary {
   createdAt: string;
   configVersion: number;
   variants: unknown[];
+  /** Compact snapshot alerts persisted by `report.refresh`. */
+  alerts?: ExperimentAlert[];
 }
 
 interface LayerSummary {
@@ -134,6 +143,24 @@ function statusVariant(
   }
 }
 
+function alertsOf(row: ExperimentSummary): ExperimentAlert[] {
+  return row.alerts ?? [];
+}
+
+function hasAlert(
+  row: ExperimentSummary,
+  type: ExperimentAlert["type"],
+): boolean {
+  return alertsOf(row).some((alert) => alert.type === type);
+}
+
+/** Hover text keeps the full backend explanation without widening the row. */
+function alertTitle(row: ExperimentSummary): string {
+  return alertsOf(row)
+    .map((alert) => alert.text)
+    .join("\n");
+}
+
 const columns = computed<UiTableColumn<ExperimentSummary>[]>(() => [
   { key: "name", label: t("page.experiments.name") },
   {
@@ -145,6 +172,11 @@ const columns = computed<UiTableColumn<ExperimentSummary>[]>(() => [
     key: "status",
     label: t("page.experiments.status"),
     width: "110px",
+  },
+  {
+    key: "alerts",
+    label: t("page.experiments.alerts"),
+    width: "180px",
   },
   {
     key: "trafficShare",
@@ -244,6 +276,27 @@ const emptyText = computed(() =>
             {{ statusLabel(row.status) }}
           </UiBadge>
         </template>
+        <template #cell-alerts="{ row }">
+          <div
+            v-if="alertsOf(row).length > 0"
+            class="experiments-alerts"
+            :title="alertTitle(row)"
+          >
+            <UiBadge
+              v-if="hasAlert(row, 'srm_breached')"
+              variant="danger"
+            >
+              {{ t("page.experiments.srmAlert") }}
+            </UiBadge>
+            <UiBadge
+              v-if="hasAlert(row, 'guardrail_breached')"
+              variant="danger"
+            >
+              {{ t("page.experiments.guardrailAlert") }}
+            </UiBadge>
+          </div>
+          <span v-else class="experiments-no-alert">—</span>
+        </template>
       </UiTable>
     </UiCard>
   </section>
@@ -336,5 +389,15 @@ const emptyText = computed(() =>
 
 .experiments-name {
   font-weight: 500;
+}
+
+.experiments-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.experiments-no-alert {
+  color: var(--fg-subtle);
 }
 </style>

@@ -85,6 +85,94 @@ interface ExperimentDetail {
   versions: ExperimentVersion[];
 }
 
+/** One metric's computed numbers for a single variant (`report.get`). */
+interface ReportMetricValue {
+  metric_id: string;
+  name: string;
+  aggregation: Aggregation;
+  direction: Direction;
+  is_guardrail: boolean;
+  is_primary: boolean;
+  value: number | null;
+  numerator: number;
+  denominator: number;
+  uplift_abs: number | null;
+  uplift_rel: number | null;
+  p_value: number | null;
+  significant: boolean;
+}
+
+interface ReportVariant {
+  key: string;
+  name: string;
+  is_control: boolean;
+  metrics: ReportMetricValue[];
+}
+
+interface ReportSrm {
+  available: boolean;
+  chi2: number | null;
+  df: number;
+  p: number | null;
+  breached: boolean;
+  expected: Array<{ variant_key: string; share: number }>;
+  observed: Array<{ variant_key: string; count: number }>;
+}
+
+interface ReportGuardrail {
+  metric_id: string;
+  name: string;
+  variant_key: string;
+  direction: Direction;
+  control_value: number | null;
+  variant_value: number | null;
+  p_value: number | null;
+  breached: boolean;
+}
+
+interface ReportAlert {
+  type: "srm_breached" | "guardrail_breached";
+  text: string;
+  metric_id?: string;
+  variant_key?: string;
+}
+
+type ConclusionType = "investigate" | "rollback" | "rollout" | "extend";
+
+interface ReportConclusion {
+  type: ConclusionType;
+  variant_key?: string;
+  text: string;
+}
+
+/** Full live report payload returned by `report.get`. */
+interface ReportPayload {
+  experiment_id: string;
+  status: ExperimentStatus;
+  config_version: number;
+  day_range: { start: string | null; end: string | null };
+  primary_metric_id: string | null;
+  variants: ReportVariant[];
+  srm: ReportSrm;
+  guardrails: ReportGuardrail[];
+  alerts: ReportAlert[];
+  suggested_conclusion: ReportConclusion;
+  computed_at: string;
+}
+
+/** Flattened primary-metric table row: one variant's numbers. */
+interface PrimaryReportRow {
+  key: string;
+  name: string;
+  is_control: boolean;
+  aggregation: Aggregation;
+  direction: Direction;
+  value: number | null;
+  upliftRel: number | null;
+  pValue: number | null;
+  significant: boolean;
+}
+
 interface LayerSummary {
   id: string;
   name: string;
@@ -140,6 +228,12 @@ const libraryError = ref<string | null>(null);
 const metricBusy = ref<string | null>(null);
 const metricsError = ref<string | null>(null);
 
+const report = ref<ReportPayload | null>(null);
+const reportLoading = ref(false);
+const reportBusy = ref(false);
+const reportError = ref<string | null>(null);
+const reportRefreshError = ref<string | null>(null);
+
 const dialog = ref<Dialog>(null);
 const pending = ref(false);
 const formError = ref<string | null>(null);
@@ -169,6 +263,8 @@ const concludeForm = reactive<{
 
 /** Only the newest detail response may write state after an id change. */
 let requestSeq = 0;
+/** Same guard for the report fetch, which trails the detail fetch. */
+let reportSeq = 0;
 
 function messageFor(cause: unknown): string {
   return apiErrorMessage(cause, t, te);
@@ -195,8 +291,11 @@ async function loadLayers(): Promise<void> {
 async function loadExperiment(): Promise<void> {
   const id = currentId();
   const seq = ++requestSeq;
+  reportSeq += 1;
   if (id === "") {
     experiment.value = null;
+    report.value = null;
+    reportError.value = null;
     loading.value = false;
     loadError.value = t("error.not_found");
     return;
@@ -204,7 +303,12 @@ async function loadExperiment(): Promise<void> {
 
   loading.value = true;
   loadError.value = null;
-  if (experiment.value?.id !== id) experiment.value = null;
+  if (experiment.value?.id !== id) {
+    experiment.value = null;
+    report.value = null;
+    reportError.value = null;
+    reportRefreshError.value = null;
+  }
 
   try {
     const detail = await api<ExperimentDetail>(
@@ -214,11 +318,69 @@ async function loadExperiment(): Promise<void> {
     if (seq !== requestSeq) return;
     experiment.value = detail;
     actionError.value = null;
+    reportRefreshError.value = null;
     void loadLayers();
+    void loadReport();
   } catch (cause) {
     if (seq === requestSeq) loadError.value = messageFor(cause);
   } finally {
     if (seq === requestSeq) loading.value = false;
+  }
+}
+
+/**
+ * Fetch the live report for the currently loaded experiment. The worker
+ * rejects experiments without attached metrics (`400 no_metrics`), so that
+ * case short-circuits into the report section's empty state.
+ */
+async function loadReport(): Promise<void> {
+  const exp = experiment.value;
+  const seq = ++reportSeq;
+  if (exp === null || exp.metrics.length === 0) {
+    report.value = null;
+    reportError.value = null;
+    reportLoading.value = false;
+    return;
+  }
+
+  reportLoading.value = true;
+  reportError.value = null;
+  try {
+    const payload = await api<ReportPayload>("/api/actions/report.get", {
+      method: "POST",
+      body: JSON.stringify({ experiment_id: exp.id }),
+    });
+    if (seq !== reportSeq) return;
+    report.value = payload;
+  } catch (cause) {
+    if (seq !== reportSeq) return;
+    report.value = null;
+    reportError.value = messageFor(cause);
+  } finally {
+    if (seq === reportSeq) reportLoading.value = false;
+  }
+}
+
+/** Persist a fresh snapshot, then reload the live report the page renders. */
+async function refreshReport(): Promise<void> {
+  const exp = experiment.value;
+  if (exp === null || !canWrite.value || reportBusy.value) return;
+
+  reportBusy.value = true;
+  reportRefreshError.value = null;
+  try {
+    await api("/api/actions/report.refresh", {
+      method: "POST",
+      body: JSON.stringify({ experiment_id: exp.id }),
+    });
+    // Navigating away mid-refresh must not reload or report the wrong page.
+    if (experiment.value?.id === exp.id) await loadReport();
+  } catch (cause) {
+    if (experiment.value?.id === exp.id) {
+      reportRefreshError.value = messageFor(cause);
+    }
+  } finally {
+    reportBusy.value = false;
   }
 }
 
@@ -542,6 +704,187 @@ const versionColumns = computed<UiTableColumn<ExperimentVersion>[]>(() => [
     formatter: (row) => formatDateTime(row.createdAt),
   },
 ]);
+
+/** Primary-metric rows for the report table, flattened from the variants. */
+const primaryReport = computed<{
+  metric: ReportMetricValue | null;
+  rows: PrimaryReportRow[];
+}>(() => {
+  const payload = report.value;
+  if (payload === null || payload.primary_metric_id === null) {
+    return { metric: null, rows: [] };
+  }
+
+  const rows: PrimaryReportRow[] = [];
+  let metric: ReportMetricValue | null = null;
+  for (const variant of payload.variants) {
+    const own = variant.metrics.find(
+      (item) => item.metric_id === payload.primary_metric_id,
+    );
+    if (own === undefined) continue;
+    metric = own;
+    rows.push({
+      key: variant.key,
+      name: variant.name,
+      is_control: variant.is_control,
+      aggregation: own.aggregation,
+      direction: own.direction,
+      value: own.value,
+      upliftRel: own.uplift_rel,
+      pValue: own.p_value,
+      significant: own.significant,
+    });
+  }
+  return { metric, rows };
+});
+
+const reportGuardrailRows = computed<ReportGuardrail[]>(
+  () => report.value?.guardrails ?? [],
+);
+
+const primaryReportColumns = computed<UiTableColumn<PrimaryReportRow>[]>(() => [
+  {
+    key: "variant",
+    label: t("page.experimentReport.variant"),
+    width: "180px",
+  },
+  {
+    key: "value",
+    label: t("page.experimentReport.value"),
+    width: "140px",
+    align: "right",
+  },
+  {
+    key: "upliftRel",
+    label: t("page.experimentReport.upliftRel"),
+    width: "130px",
+    align: "right",
+  },
+  {
+    key: "pValue",
+    label: t("page.experimentReport.pValue"),
+    width: "110px",
+    align: "right",
+  },
+  {
+    key: "significant",
+    label: t("page.experimentReport.significance"),
+    width: "100px",
+  },
+]);
+
+const guardrailReportColumns = computed<UiTableColumn<ReportGuardrail>[]>(
+  () => [
+    {
+      key: "name",
+      label: t("page.experimentReport.guardrailMetric"),
+    },
+    {
+      key: "variant_key",
+      label: t("page.experimentReport.variant"),
+      width: "130px",
+    },
+    {
+      key: "control_value",
+      label: t("page.experimentReport.controlValue"),
+      width: "120px",
+      align: "right",
+    },
+    {
+      key: "variant_value",
+      label: t("page.experimentReport.variantValue"),
+      width: "120px",
+      align: "right",
+    },
+    {
+      key: "p_value",
+      label: t("page.experimentReport.pValue"),
+      width: "110px",
+      align: "right",
+    },
+    {
+      key: "breached",
+      label: t("page.experimentReport.guardrailStatus"),
+      width: "100px",
+    },
+  ],
+);
+
+/** Rate values are proportions; count/mean values are plain numbers. */
+function formatReportValue(
+  value: number | null,
+  aggregation: Aggregation,
+): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  if (aggregation === "rate") return formatPercent(value * 100);
+  return formatReportNumber(value);
+}
+
+function formatReportNumber(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return String(Math.round(value * 10_000) / 10_000);
+}
+
+/** Relative uplift (0.2 → "+20%"), keeping the sign for badge coloring. */
+function formatSignedPercent(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  const percent = Math.round(value * 10_000) / 100;
+  return `${percent > 0 ? "+" : ""}${percent}%`;
+}
+
+function formatPValue(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return value < 0.0001 ? "<0.0001" : value.toFixed(4);
+}
+
+/**
+ * Uplift is "good" only when it moves the metric in its configured direction,
+ * so lower_better metrics invert the usual green/red reading.
+ */
+function upliftTone(
+  upliftRel: number | null,
+  direction: Direction,
+): "success" | "danger" | "neutral" {
+  if (upliftRel === null || !Number.isFinite(upliftRel) || upliftRel === 0) {
+    return "neutral";
+  }
+  const better = direction === "higher_better" ? upliftRel > 0 : upliftRel < 0;
+  return better ? "success" : "danger";
+}
+
+function guardrailRowKey(row: ReportGuardrail): string {
+  return `${row.metric_id}:${row.variant_key}`;
+}
+
+function conclusionLabel(type: ConclusionType): string {
+  return t(`page.experimentReport.conclusionType.${type}`);
+}
+
+function conclusionTone(
+  type: ConclusionType,
+): "neutral" | "accent" | "success" | "warning" | "danger" {
+  switch (type) {
+    case "investigate":
+      return "warning";
+    case "rollback":
+      return "danger";
+    case "rollout":
+      return "success";
+    case "extend":
+      return "accent";
+  }
+}
+
+function reportDayRange(): string {
+  const range = report.value?.day_range;
+  if (range === undefined || range.start === null || range.end === null) {
+    return "—";
+  }
+  return t("page.experimentReport.dayRange", {
+    start: range.start,
+    end: range.end,
+  });
+}
 
 function closeDialog(): void {
   if (pending.value) return;
@@ -1119,6 +1462,234 @@ async function submitDelete(): Promise<void> {
       </UiCard>
 
       <UiCard
+        :title="t('page.experimentReport.title')"
+        :description="t('page.experimentReport.description')"
+      >
+        <template v-if="canWrite" #actions>
+          <UiButton
+            size="sm"
+            variant="secondary"
+            :loading="reportBusy"
+            :disabled="
+              reportBusy || reportLoading || experiment.metrics.length === 0
+            "
+            @click="refreshReport"
+          >
+            {{
+              reportBusy
+                ? t("page.experimentReport.refreshing")
+                : t("page.experimentReport.refresh")
+            }}
+          </UiButton>
+        </template>
+
+        <p v-if="reportRefreshError" class="detail-error" role="alert">
+          {{ reportRefreshError }}
+        </p>
+
+        <p v-if="experiment.metrics.length === 0" class="detail-state">
+          {{ t("page.experimentReport.empty") }}
+        </p>
+
+        <p v-else-if="reportLoading" class="detail-state">
+          {{ t("common.loading") }}
+        </p>
+
+        <template v-else-if="reportError">
+          <p class="detail-error" role="alert">{{ reportError }}</p>
+          <UiButton size="sm" variant="ghost" @click="loadReport">
+            {{ t("common.retry") }}
+          </UiButton>
+        </template>
+
+        <template v-else-if="report">
+          <div class="report-meta">
+            <span>
+              {{
+                t("page.experimentReport.computedAt", {
+                  time: formatDateTime(report.computed_at),
+                })
+              }}
+            </span>
+            <span>{{ reportDayRange() }}</span>
+            <span>
+              {{
+                t("page.experimentReport.configVersion", {
+                  version: report.config_version,
+                })
+              }}
+            </span>
+          </div>
+
+          <div
+            v-if="report.srm.breached"
+            class="report-banner report-banner--danger"
+            role="alert"
+          >
+            <UiBadge variant="danger">
+              {{ t("page.experimentReport.srmBadge") }}
+            </UiBadge>
+            <span class="report-banner__text">
+              {{ t("page.experimentReport.srmBreached") }}
+            </span>
+            <span class="report-banner__meta">
+              {{ t("page.experimentReport.pValue") }}
+              {{ formatPValue(report.srm.p) }}
+            </span>
+          </div>
+          <div
+            v-else-if="!report.srm.available"
+            class="report-banner report-banner--muted"
+          >
+            {{ t("page.experimentReport.srmUnavailable") }}
+          </div>
+          <div v-else class="report-banner report-banner--success">
+            <UiBadge variant="success">
+              {{ t("page.experimentReport.srmOk") }}
+            </UiBadge>
+            <span class="report-banner__meta">
+              {{ t("page.experimentReport.pValue") }}
+              {{ formatPValue(report.srm.p) }}
+            </span>
+          </div>
+
+          <section class="report-section">
+            <h3 class="report-section__title">
+              {{
+                t("page.experimentReport.primaryTitle", {
+                  name:
+                    primaryReport.metric?.name ??
+                    t("page.experimentReport.primaryFallback"),
+                })
+              }}
+            </h3>
+            <p v-if="primaryReport.rows.length === 0" class="detail-state">
+              {{ t("page.experimentReport.noPrimary") }}
+            </p>
+            <UiTable
+              v-else
+              :columns="primaryReportColumns"
+              :rows="primaryReport.rows"
+              row-key="key"
+            >
+              <template #cell-variant="{ row }">
+                <div class="report-variant">
+                  <code class="report-variant__key">{{ row.key }}</code>
+                  <span class="report-variant__name">{{ row.name }}</span>
+                  <UiBadge v-if="row.is_control" variant="accent">
+                    {{ t("page.experimentDetail.variantControl") }}
+                  </UiBadge>
+                </div>
+              </template>
+              <template #cell-value="{ row }">
+                <span class="report-mono">
+                  {{ formatReportValue(row.value, row.aggregation) }}
+                </span>
+              </template>
+              <template #cell-upliftRel="{ row }">
+                <span v-if="row.is_control" class="report-muted">
+                  {{ t("page.experimentReport.baseline") }}
+                </span>
+                <UiBadge
+                  v-else-if="row.upliftRel !== null"
+                  :variant="upliftTone(row.upliftRel, row.direction)"
+                >
+                  {{ formatSignedPercent(row.upliftRel) }}
+                </UiBadge>
+                <span v-else class="report-muted">—</span>
+              </template>
+              <template #cell-pValue="{ row }">
+                <span class="report-mono">
+                  {{ row.is_control ? "—" : formatPValue(row.pValue) }}
+                </span>
+              </template>
+              <template #cell-significant="{ row }">
+                <span v-if="row.is_control" class="report-muted">—</span>
+                <UiBadge
+                  v-else
+                  :variant="row.significant ? 'success' : 'neutral'"
+                >
+                  {{
+                    row.significant
+                      ? t("page.experimentReport.significant")
+                      : t("page.experimentReport.notSignificant")
+                  }}
+                </UiBadge>
+              </template>
+            </UiTable>
+          </section>
+
+          <section class="report-section">
+            <h3 class="report-section__title">
+              {{ t("page.experimentReport.guardrailsTitle") }}
+            </h3>
+            <UiTable
+              :columns="guardrailReportColumns"
+              :rows="reportGuardrailRows"
+              :row-key="guardrailRowKey"
+              :empty-text="t('page.experimentReport.guardrailsEmpty')"
+            >
+              <template #cell-control_value="{ row }">
+                <span class="report-mono">
+                  {{ formatReportNumber(row.control_value) }}
+                </span>
+              </template>
+              <template #cell-variant_value="{ row }">
+                <span
+                  class="report-mono"
+                  :class="{ 'report-mono--danger': row.breached }"
+                >
+                  {{ formatReportNumber(row.variant_value) }}
+                </span>
+              </template>
+              <template #cell-p_value="{ row }">
+                <span class="report-mono">
+                  {{ formatPValue(row.p_value) }}
+                </span>
+              </template>
+              <template #cell-breached="{ row }">
+                <UiBadge v-if="row.breached" variant="danger">
+                  {{ t("page.experimentReport.breached") }}
+                </UiBadge>
+                <span v-else class="report-muted">
+                  {{ t("page.experimentReport.normal") }}
+                </span>
+              </template>
+            </UiTable>
+          </section>
+
+          <section
+            class="report-conclusion"
+            :class="`report-conclusion--${report.suggested_conclusion.type}`"
+          >
+            <div class="report-conclusion__head">
+              <span class="report-section__title">
+                {{ t("page.experimentReport.conclusionTitle") }}
+              </span>
+              <UiBadge
+                :variant="conclusionTone(report.suggested_conclusion.type)"
+              >
+                {{ conclusionLabel(report.suggested_conclusion.type) }}
+              </UiBadge>
+            </div>
+            <p class="report-conclusion__text">
+              {{ report.suggested_conclusion.text }}
+            </p>
+            <p
+              v-if="report.suggested_conclusion.variant_key"
+              class="report-conclusion__variant"
+            >
+              {{
+                t("page.experimentReport.conclusionVariant", {
+                  variant: report.suggested_conclusion.variant_key,
+                })
+              }}
+            </p>
+          </section>
+        </template>
+      </UiCard>
+
+      <UiCard
         :title="t('page.experimentDetail.versionsTitle')"
         :description="
           t('page.experimentDetail.versionsDescription', {
@@ -1597,6 +2168,154 @@ async function submitDelete(): Promise<void> {
   display: inline-flex;
   justify-content: flex-end;
   gap: var(--space-1);
+}
+
+.report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin-bottom: var(--space-4);
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+
+.report-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.report-banner--danger {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.report-banner--success {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--fg-muted);
+}
+
+.report-banner--muted {
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+}
+
+.report-banner__text {
+  flex: 1;
+  min-width: 160px;
+}
+
+.report-banner__meta {
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.report-section__title {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.report-variant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.report-variant__key {
+  padding: 1px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.report-variant__name {
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.report-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-mono--danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.report-muted {
+  color: var(--fg-subtle);
+}
+
+.report-conclusion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+
+.report-conclusion__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.report-conclusion__text {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.report-conclusion__variant {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.report-conclusion--rollout {
+  border-left-color: var(--success);
+}
+
+.report-conclusion--rollback {
+  border-left-color: var(--danger);
+}
+
+.report-conclusion--investigate {
+  border-left-color: var(--warning);
+}
+
+.report-conclusion--extend {
+  border-left-color: var(--accent);
 }
 
 .detail-meta {

@@ -8,11 +8,13 @@ import {
   experiments,
   layers,
   metricDefinitions,
+  reportSnapshots,
   rollups,
   variants,
   type ExperimentStatus,
   type UnallocatedMode,
 } from "../db/schema";
+import type { ReportAlert } from "../reports/compute";
 import {
   ActionError,
   defineAction,
@@ -520,6 +522,16 @@ export const listExperiments = defineAction({
       .from(configVersions)
       .where(inArray(configVersions.experimentId, experimentIds))
       .groupBy(configVersions.experimentId);
+    // v1 keeps one snapshot per experiment; ordering newest-first makes the
+    // compact alert subset deterministic even if a legacy row slips through.
+    const snapshotRows = await ctx.db
+      .select({
+        experimentId: reportSnapshots.experimentId,
+        alerts: reportSnapshots.alerts,
+      })
+      .from(reportSnapshots)
+      .where(inArray(reportSnapshots.experimentId, experimentIds))
+      .orderBy(desc(reportSnapshots.computedAt));
 
     const variantsByExperiment = new Map<string, VariantRow[]>();
     for (const variant of variantRows) {
@@ -533,10 +545,23 @@ export const listExperiments = defineAction({
       currentVersion.set(row.experimentId, row.version ?? 0);
     }
 
+    const alertsByExperiment = new Map<string, ReportAlert[]>();
+    for (const snapshot of snapshotRows) {
+      if (!alertsByExperiment.has(snapshot.experimentId)) {
+        alertsByExperiment.set(
+          snapshot.experimentId,
+          (snapshot.alerts ?? []) as ReportAlert[],
+        );
+      }
+    }
+
     return rows.map((row) => ({
       ...serializeExperiment(row),
       configVersion: currentVersion.get(row.id) ?? 0,
       variants: (variantsByExperiment.get(row.id) ?? []).map(serializeVariant),
+      // Snapshot alerts drive the list warning badges; a never-refreshed
+      // experiment simply has no markers until the next refresh/cron pass.
+      alerts: alertsByExperiment.get(row.id) ?? [],
     }));
   },
 });

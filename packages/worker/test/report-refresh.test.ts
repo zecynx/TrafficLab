@@ -632,6 +632,17 @@ describe("report.refresh", () => {
     expect(payload.suggested_conclusion.type).toBe("investigate");
     expect(alerts.some((alert) => alert.type === "srm_breached")).toBe(true);
     expect(alerts).toEqual(payload.alerts);
+
+    // experiment.list exposes the same compact alert subset for the list
+    // badges, and does so for read-only members as well.
+    const rows = (await dispatchAction(
+      base,
+      actor(scenario.tenantId, "viewer"),
+      "experiment.list",
+      {},
+    )) as Array<{ id: string; alerts: unknown }>;
+    const listed = rows.find((row) => row.id === scenario.experimentId);
+    expect(listed?.alerts).toEqual(snapshot!.alerts);
   });
 });
 
