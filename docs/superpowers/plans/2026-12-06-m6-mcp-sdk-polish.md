@@ -17,7 +17,7 @@
 - **默认映射保持 M4 钉死**：`auto` = report.refresh / assignment.assign；`confirm` = experiment.conclude / start / pause / resume / archive。enforcement 落地后 token 调这五个 confirm 默认动作 → 403，租户可 trust.set 放宽——**存量测试审计**：凡以 token 身份调 confirm 默认动作的测试必须改为 cookie 或先 trust.set auto。
 - **MCP catalog 信任元数据（钉死）**：catalog 每动作输出增 `trustDefault` 与 `requiresHuman: boolean`（= resolveTrust==confirm 对该租户生效）；MCP 工具 description 对 confirm 动作追加「Requires human confirmation (trust policy): calls via API token are rejected with trust_requires_human unless the tenant sets this action to auto.」。
 - **托管 MCP（钉死）**：`POST /api/mcp`，Bearer `tl_...` 鉴权（复用 requireAuth），JSON-RPC 2.0 子集：`initialize`（→ server name/version/instructions 同 stdio）、`tools/list`（→ 与 stdio 同 catalog 生成）、`tools/call`（→ dispatchAction，错误信封映射同 stdio `toErrorResult` 语义）；POST-only 响应（无 SSE 流），`notifications/initialized` 无操作返回；未知方法 → JSON-RPC `-32601`。**过滤 sessionOnly 动作**（同 stdio）。Zod 输入校验沿用动作层。
-- **SDK track（钉死）**：`TrafficLabClient.track(events: TrackEvent[]): Promise<TrackResult>`；`TrackEvent = { experimentId: string; event: string; unitId?: string; props?: Record<string, unknown> }`；POST `{baseUrl}/api/events`，单事件负载 `{experiment_id, event, unit_id, variant_id, config_version, props}`——unitId 缺省时 variant/config 也缺省（consumer 现算语义不变）；`variant_id` ← `getAssignment(unitId).variantKey`、`config_version` ← `.configVersion`（SDK 自动填充）；assignment 为 null（未命中实验）→ variant_id/config_version 缺省；`config_not_loaded` 未 refresh → throw；错误映射：HTTP 非 2xx → `track_failed`（含 status），网络 → `network_error`。
+- **SDK track（钉死）**：`TrafficLabClient.track(events: TrackEvent[]): Promise<TrackResult>`；`TrackEvent = { experimentId: string; event: string; unitId: string; props?: Record<string, unknown> }`；POST `{baseUrl}/api/events`，单事件负载 `{experiment_id, event, unit_id, variant_id, config_version, props}`；`variant_id` ← `getAssignment(unitId).variantKey`、`config_version` ← `.configVersion`（SDK 自动填充）；assignment 为 null（未命中实验）→ variant_id/config_version 缺省；`config_not_loaded` 未 refresh → throw；错误映射：HTTP 非 2xx → `track_failed`（含 status），网络 → `network_error`。
 - **npm 发布就绪（钉死，不实际发布）**：packages/sdk 与 packages/mcp 的 package.json 去 `private: true`、补 `description/license(AGPL-3.0)/repository/files/publishConfig(access: public)`；`npm pack --dry-run` 验证产物内容；README 相应段落从「workspace 私有包」改为「发布就绪，实际发布由维护者执行 `npm publish`」。发布动作本身留给用户。
 - **backlog 清理钉死语义**：transition 竞态按 M4 update/delete 先例（UPDATE/DELETE 谓词含 status + changes=0 → 查询区分 409/404 + withPreBatch 回归测试）；queue 128KiB 守卫在 event.ingest 入队前逐消息估尺寸（JSON 序列化字节数），超限 → 该消息计入 invalid 不投递（行级容错语义一致）；`link.qjFail`（permission `[tenant_admin, experimenter]`）：input `{ experiment_id }` → `{ failed: number }`，把该实验全部非终态（creating/rating）追踪行置 failed（error 填 `operator_force_fail`）——QJ 长停机/凭据丢失时的逃生口；`experiment.qj.configure` 的 link 行 + 变体行写入改 `db.batch` 原子提交。
 - 角色权限、i18n、Conventional Commits、迁移顺延（本里程碑 schema 无新增表，若 backlog 项需要则顺延编号）。
@@ -128,7 +128,7 @@
 
 - [ ] **Step 1: Write the failing test**
 
-`test/track.test.ts`：refresh 后 track 命中实验的 unit → 负载含正确 variant_id/config_version（snake_case）；未命中 unit → 两字段缺省；无 unitId → 无归属字段；config_not_loaded → throw；HTTP 500 → track_failed 含 status；网络错误 → network_error；startPolling 停止函数生效（fake timers）。
+`test/track.test.ts`：refresh 后 track 命中实验的 unit → 负载含正确 variant_id/config_version（snake_case）；未命中 unit → 两字段缺省；config_not_loaded → throw；HTTP 500 → track_failed 含 status；网络错误 → network_error；空批次 → 本地零结果不发请求；空串 unitId → 本地 invalid_unit_id；startPolling 停止函数生效（fake timers）。
 
 - [ ] **Step 2: Run test to verify it fails** — `pnpm --filter sdk test` → FAIL
 

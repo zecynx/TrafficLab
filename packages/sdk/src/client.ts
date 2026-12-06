@@ -21,10 +21,10 @@ export interface TrackEvent {
   /** Event name, e.g. `exposure`, `click`, `purchase`. */
   event: string;
   /**
-   * Bucketing unit for automatic attribution. When omitted, no `unit_id`,
-   * `variant_id`, or `config_version` is sent.
+   * Bucketing unit for automatic attribution. Required: `event.ingest`
+   * rejects every row without a non-empty `unit_id`.
    */
-  unitId?: string;
+  unitId: string;
   /** Custom event payload. */
   props?: Record<string, unknown>;
 }
@@ -75,7 +75,7 @@ interface LayerConfig {
 interface WireTrackEvent {
   experiment_id: string;
   event_name: string;
-  unit_id?: string;
+  unit_id: string;
   variant_id?: string;
   config_version?: number;
   ts: number;
@@ -131,6 +131,8 @@ export class TrafficLabClient {
   private readonly layerId: string;
   private readonly timeoutMs: number;
   private config: LayerConfig | null = null;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private pollInFlight = false;
 
   constructor(opts: InitTrafficLabOptions) {
     const baseUrl = opts.baseUrl.replace(/\/+$/, "");
@@ -204,26 +206,38 @@ export class TrafficLabClient {
    * Each event's attribution is filled in automatically from the local
    * assignment: `variant_id` carries the assignment's variant **key** and
    * `config_version` its config version, both in the snake_case wire shape.
-   * Fields stay absent when the unit is outside every running experiment, when
-   * `unitId` is omitted, or when the unit's assignment belongs to a different
-   * experiment than the event (never borrow another experiment's variant).
+   * Fields stay absent when the unit is outside every running experiment or
+   * when the unit's assignment belongs to a different experiment than the
+   * event (never borrow another experiment's variant).
+   *
+   * `unitId` is required because `event.ingest` rejects rows without a
+   * non-empty `unit_id`. An empty batch resolves locally to an all-zero
+   * result without a request, and an empty `unitId` throws `invalid_unit_id`
+   * before anything is posted.
    *
    * A non-2xx response throws `track_failed: HTTP <status>`; a transport
    * failure throws `network_error`. Reading before a successful
    * `refreshConfig()` throws `config_not_loaded`.
    */
   async track(events: TrackEvent[]): Promise<TrackResult> {
+    if (events.length === 0) {
+      return { accepted: 0, invalid: 0, invalid_samples: [] };
+    }
+
     if (this.config === null) {
       throw new Error("config_not_loaded");
     }
 
-    const unitIds = [
-      ...new Set(
-        events.flatMap((event) =>
-          event.unitId === undefined ? [] : [event.unitId],
-        ),
-      ),
-    ];
+    if (
+      events.some(
+        (event) =>
+          typeof event.unitId !== "string" || event.unitId.length === 0,
+      )
+    ) {
+      throw new Error("invalid_unit_id");
+    }
+
+    const unitIds = [...new Set(events.map((event) => event.unitId))];
     const assignments = new Map<string, SdkAssignment | null>();
     await Promise.all(
       unitIds.map(async (unitId) => {
@@ -233,10 +247,7 @@ export class TrafficLabClient {
 
     const ts = Date.now();
     const payload: WireTrackEvent[] = events.map((event) => {
-      const assignment =
-        event.unitId === undefined
-          ? null
-          : (assignments.get(event.unitId) ?? null);
+      const assignment = assignments.get(event.unitId) ?? null;
       const attribution =
         assignment !== null && assignment.experimentId === event.experimentId
           ? assignment
@@ -245,7 +256,7 @@ export class TrafficLabClient {
       return {
         experiment_id: event.experimentId,
         event_name: event.event,
-        ...(event.unitId === undefined ? {} : { unit_id: event.unitId }),
+        unit_id: event.unitId,
         ...(attribution === null
           ? {}
           : {
@@ -295,16 +306,39 @@ export class TrafficLabClient {
    * Refresh the config on a fixed interval until the returned function is
    * called. A failed refresh keeps the previous config (and the next tick
    * retries), so polling never rejects or takes assignment resolution down.
+   *
+   * A slow refresh is never overlapped: ticks that fire while one is still in
+   * flight are skipped. Calling `startPolling` again replaces the previous
+   * interval instead of stacking a second one; the returned stop function only
+   * stops the interval it created.
    */
   startPolling(intervalMs: number): () => void {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+    }
+
     const timer = setInterval(() => {
-      void this.refreshConfig().catch(() => {
-        // Keep the last good config; the next tick retries.
-      });
+      if (this.pollInFlight) {
+        return;
+      }
+      this.pollInFlight = true;
+      void this.refreshConfig()
+        .catch(() => {
+          // Keep the last good config; the next tick retries.
+        })
+        .finally(() => {
+          this.pollInFlight = false;
+        });
     }, intervalMs);
+    this.pollTimer = timer;
 
     return () => {
+      if (this.pollTimer !== timer) {
+        // Superseded by a later `startPolling`; leave the new timer alone.
+        return;
+      }
       clearInterval(timer);
+      this.pollTimer = null;
     };
   }
 }

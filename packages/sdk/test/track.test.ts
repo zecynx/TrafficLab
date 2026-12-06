@@ -160,24 +160,36 @@ describe("track", () => {
     expect(event).not.toHaveProperty("config_version");
   });
 
-  it("omits unit and attribution fields when unitId is absent", async () => {
+  // Type-level guarantee: `TrackEvent.unitId` is required, so there is no
+  // "no unitId" runtime case to cover — `event.ingest` rejects such rows as
+  // `missing_unit_id`.
+
+  it("returns an all-zero result locally for an empty batch", async () => {
     const fetchMock = stubFetch();
     const client = makeClient();
     await client.refreshConfig();
 
-    await client.track([{ experimentId: "exp-variants", event: "click" }]);
-
-    const [event] = trackedPayload(fetchMock).events;
-    expect(event).toMatchObject({
-      experiment_id: "exp-variants",
-      event_name: "click",
+    await expect(client.track([])).resolves.toEqual({
+      accepted: 0,
+      invalid: 0,
+      invalid_samples: [],
     });
-    expect(event).not.toHaveProperty("unit_id");
-    expect(event).not.toHaveProperty("variant_id");
-    expect(event).not.toHaveProperty("config_version");
 
-    // No unit means no assignment lookup: only the config refresh + ingest.
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Config refresh only; no ingest POST for a batch that cannot be accepted.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an empty unitId locally without posting", async () => {
+    const fetchMock = stubFetch();
+    const client = makeClient();
+    await client.refreshConfig();
+
+    await expect(
+      client.track([
+        { experimentId: "exp-variants", event: "click", unitId: "" },
+      ]),
+    ).rejects.toThrow("invalid_unit_id");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not borrow an assignment from a different experiment", async () => {
@@ -200,7 +212,9 @@ describe("track", () => {
     const client = makeClient();
 
     await expect(
-      client.track([{ experimentId: "exp-variants", event: "click" }]),
+      client.track([
+        { experimentId: "exp-variants", event: "click", unitId: "user-42" },
+      ]),
     ).rejects.toThrow("config_not_loaded");
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -285,6 +299,65 @@ describe("startPolling", () => {
     await expect(client.getAssignment("user-42")).resolves.toMatchObject({
       variantKey: "control",
     });
+
+    stop();
+  });
+
+  it("replaces the previous interval when started again", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch();
+    const client = makeClient();
+    await client.refreshConfig();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const stopFirst = client.startPolling(1_000);
+    const stop = client.startPolling(1_000);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // The superseded stop function must not cancel the replacement interval.
+    stopFirst();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    stop();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not overlap a slow refresh with the next tick", async () => {
+    vi.useFakeTimers();
+    let defer = false;
+    let release: (() => void) | null = null;
+    const fetchMock = stubFetch({
+      config: () => {
+        if (!defer) return jsonResponse(config);
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(jsonResponse(config));
+        });
+      },
+    });
+    const client = makeClient();
+    await client.refreshConfig();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    defer = true;
+    const stop = client.startPolling(1_000);
+
+    // The first tick's refresh stays in flight past the next tick, which is
+    // skipped instead of stacking a second request.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Once it settles, the following tick refreshes again.
+    defer = false;
+    release!();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
 
     stop();
   });
