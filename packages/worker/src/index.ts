@@ -11,6 +11,7 @@ import { catalogRoutes } from "./routes/catalog";
 import { eventRoutes } from "./routes/events";
 import { mcpRoutes } from "./mcp/http";
 import { handleScheduledCleanup } from "./cron/cleanup";
+import { handleDemoReset } from "./cron/demo-reset";
 import { handleQjSync } from "./cron/qj-sync";
 import { handleScheduledReportRefresh } from "./cron/report-refresh";
 import { handleEventIngestBatch } from "./queues/event-ingest";
@@ -19,6 +20,7 @@ import { handleEventIngestBatch } from "./queues/event-ingest";
 const CLEANUP_CRON = "37 3 * * *";
 const REPORT_REFRESH_CRON = "13,43 * * * *";
 const QJ_SYNC_CRON = "23,53 * * * *";
+const DEMO_RESET_CRON = "17 3 * * *";
 
 const app = new Hono<AppEnv>();
 
@@ -63,6 +65,12 @@ export default {
     }
     if (controller.cron === QJ_SYNC_CRON) {
       ctx.waitUntil(handleQjSync(env));
+      return;
+    }
+    // Demo-only daily reseed. The handler itself checks DEMO_MODE, so a
+    // non-demo deployment that somehow receives this trigger stays inert.
+    if (controller.cron === DEMO_RESET_CRON) {
+      ctx.waitUntil(handleDemoReset(env));
       return;
     }
     ctx.waitUntil(

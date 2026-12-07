@@ -76,6 +76,12 @@ queue = "event-ingest-demo"
 max_batch_size = 10
 max_retries = 3
 
+# Daily demo reseed at 03:17 UTC, same cadence as QueryJudge's demo instance.
+# Named environments do not inherit triggers, so the demo schedule is declared
+# explicitly here — see src/cron/demo-reset.ts.
+[env.demo.triggers]
+crons = ["17 3 * * *"]
+
 [env.demo.assets]
 binding = "ASSETS"
 directory = "../web/dist"
