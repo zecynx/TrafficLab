@@ -108,6 +108,7 @@ function openInvite(): void {
 }
 
 function openReset(member: Member): void {
+  if (auth.isDemoAccount) return;
   selected.value = member;
   formError.value = null;
   dialog.value = "reset";
@@ -246,7 +247,13 @@ onMounted(loadMembers);
       </template>
       <template #cell-actions="{ row }">
         <div class="admin-row-actions">
-          <UiButton size="sm" variant="ghost" @click="openReset(row)">
+          <UiButton
+            size="sm"
+            variant="ghost"
+            :disabled="auth.isDemoAccount"
+            :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
+            @click="openReset(row)"
+          >
             {{ t("page.members.reset") }}
           </UiButton>
           <UiButton

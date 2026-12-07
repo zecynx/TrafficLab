@@ -234,15 +234,15 @@ TrafficLab 自带一套**可选**的公开演示能力（沿用 QueryJudge demo 
 - 种子会写入全局 `setup_state` 哨兵关闭公开注册：访客只能登录上述两个账号，不能在演示实例上自建租户。
 - 演示账号可以完整走通实验核心流程（创建 / start / pause / resume / conclude / archive、指标挂载、事件上报与报告查看）；只有破坏性操作被拦截。
 
-### 受限操作（8 项）
+### 受限操作（14 项）
 
-Demo 账号调用以下动作会返回 `403 { "error": "demo_guarded" }`，Web UI 同时禁用对应按钮（服务端判定才是强制，UI 只是提示）：
+Demo 账号调用以下动作会返回 `403 { "error": "demo_guarded" }`。服务端判定才是强制；Web UI 只在部分入口同步置灰按钮，仅作提示：
 
-`experiment.delete`、`layer.delete`、`link.delete`、`token.create`、`token.revoke`、`member.invite`、`member.disable`、`trust.set`。
+`experiment.delete`、`layer.delete`、`link.delete`、`token.create`、`token.revoke`、`member.invite`、`member.disable`、`member.resetPassword`、`trust.set`、`event.setWebhook`、`link.create`、`link.update`、`link.test`、`experiment.qj.configure`。
 
 - 判定按**登录账号邮箱**解析，不依赖会话或 token 的具体载体，换 session / token 不能绕过。
 - REST 命令层（`POST /api/actions/:name`）与托管 MCP（`POST /api/mcp` 的 `tools/call`）共用同一个判定函数；stdio MCP 最终也走 REST。
-- 实验生命周期动作（`experiment.start` / `pause` / `resume` / `conclude` 等）**不在**清单内——演示必须能走到结论，只有删除 / 凭据 / 成员 / 信任策略这类会破坏实例的操作才拦截。
+- 实验生命周期动作（`experiment.start` / `pause` / `resume` / `conclude` 等）**不在**清单内——演示必须能走到结论；只有删除 / 凭据 / 成员 / 信任策略，以及 webhook、姐妹项目 endpoint/token、QJ CSV 这类出站请求配置（否则匿名访客可把 Worker 当请求代理）才拦截。
 
 ### 重置节奏与种子场景
 
@@ -1086,7 +1086,7 @@ pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/
 
 **M7 未关闭的 backlog**
 
-- **demo 守卫清单仍缺两项**：`metric.delete` 与 `member.resetPassword` 不在 8 个拦截动作内。演示账号在每日 03:17 UTC 重置前可以删除演示指标或改掉演示账号密码，影响其他访客；两者是否纳入守卫需评估对演示流程的影响。`member.invite` / `member.disable` 已在清单内。
+- **demo 守卫清单仍缺 `metric.delete`**：演示账号在每日 03:17 UTC 重置前可以删除**自己新建且未挂载、无 rollup** 的指标。种子里的 3 个指标都已挂在实验上并带 rollup，`metric.delete` 会以 `409 metric_in_use` 拒绝，不会影响演示场景；是否把 `metric.delete` 纳入守卫待评估。
 - **`link.qjLaunch` 失败分支无条件写回**：`catch` 块仍会直接用本次错误摘要把追踪行置为 `failed`，可能覆盖操作者 `link.qjFail` 写入的 `operator_force_fail` 归因（状态仍是 `failed`，只是错误来源被替换）。彻底修复需把该写回也谓词化。
 - **托管 MCP 仍无 SSE / GET / OAuth / 服务端会话状态**：当前是 POST-only JSON-RPC 子集；需要流式传输或 OAuth 的客户端请使用 stdio，或等待后续里程碑。
 - **CSV 注入防护的边界**：只识别单元格首字符；以空格 / tab 等前导空白再接 `=`、`+`、`-`、`@` 的文本未额外加固。指标名包含换行时会生成 RFC 4180 多行字段（合法 CSV，但不是每行一条记录）。

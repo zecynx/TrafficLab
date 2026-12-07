@@ -20,10 +20,12 @@ export const DEMO_ACCOUNT_EMAILS: ReadonlySet<string> = new Set([
 
 /**
  * Destructive actions a demo visitor must not be able to perform: deleting
- * configuration, minting/revoking credentials, changing membership, and
- * flipping the trust policy. The experiment lifecycle (start / pause / resume
+ * configuration, minting/revoking credentials, changing membership, flipping
+ * the trust policy, and configuring outbound requests (webhooks, sister-link
+ * endpoints/tokens, QJ CSVs). The experiment lifecycle (start / pause / resume
  * / conclude) is intentionally absent — the demo walkthrough must reach a
- * conclusion before the daily reseed.
+ * conclusion before the daily reseed, and it never needs to configure
+ * outbound destinations.
  */
 export const DEMO_GUARDED_ACTIONS: ReadonlySet<string> = new Set([
   "experiment.delete",
@@ -33,7 +35,13 @@ export const DEMO_GUARDED_ACTIONS: ReadonlySet<string> = new Set([
   "token.revoke",
   "member.disable",
   "member.invite",
+  "member.resetPassword",
   "trust.set",
+  "event.setWebhook",
+  "link.create",
+  "link.update",
+  "link.test",
+  "experiment.qj.configure",
 ]);
 
 /**

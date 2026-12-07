@@ -28,7 +28,13 @@ const GUARDED_ACTIONS = [
   "token.revoke",
   "member.disable",
   "member.invite",
+  "member.resetPassword",
   "trust.set",
+  "event.setWebhook",
+  "link.create",
+  "link.update",
+  "link.test",
+  "experiment.qj.configure",
 ] as const;
 
 /** Lifecycle actions the demo walkthrough must be able to perform. */
@@ -56,7 +62,13 @@ const MISSING_TARGET_STATUS: Record<
   "token.revoke": 404,
   "member.disable": 404,
   "member.invite": 400,
+  "member.resetPassword": 404,
   "trust.set": 400,
+  "event.setWebhook": 400,
+  "link.create": 400,
+  "link.update": 404,
+  "link.test": 404,
+  "experiment.qj.configure": 400,
 };
 
 beforeAll(async () => {
@@ -226,7 +238,13 @@ describe("demoGuard over the hosted MCP transport", () => {
       ["link_delete", { id: "missing" }],
       ["member_disable", { id: "missing" }],
       ["member_invite", { email: "x@example.com", name: "X", role: "viewer" }],
+      ["member_resetPassword", { id: "missing" }],
       ["trust_set", { action: "layer.create", mode: "auto" }],
+      ["event_setWebhook", { id: "missing" }],
+      ["link_create", { id: "missing" }],
+      ["link_update", { id: "missing" }],
+      ["link_test", { id: "missing" }],
+      ["experiment_qj_configure", { id: "missing" }],
     ] as const;
 
     for (const [tool, args] of calls) {
