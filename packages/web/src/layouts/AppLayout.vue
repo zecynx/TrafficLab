@@ -135,6 +135,10 @@ async function onLogout(): Promise<void> {
       </RouterLink>
     </header>
 
+    <p v-if="auth.isDemoAccount" class="app-demo-banner" role="status">
+      {{ t("layout.demoBanner") }}
+    </p>
+
     <div class="app-body">
       <aside class="app-sidebar">
         <nav :aria-label="t('layout.menu')">
@@ -198,6 +202,17 @@ async function onLogout(): Promise<void> {
 .app-login {
   font-size: 13px;
   font-weight: 500;
+}
+
+.app-demo-banner {
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--accent-soft);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
 }
 
 .app-user {

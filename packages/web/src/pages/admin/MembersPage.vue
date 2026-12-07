@@ -99,6 +99,7 @@ const columns = computed<UiTableColumn<Member>[]>(() => [
 ]);
 
 function openInvite(): void {
+  if (auth.isDemoAccount) return;
   inviteForm.name = "";
   inviteForm.email = "";
   inviteForm.role = "viewer";
@@ -113,6 +114,7 @@ function openReset(member: Member): void {
 }
 
 function openDisable(member: Member): void {
+  if (auth.isDemoAccount) return;
   selected.value = member;
   formError.value = null;
   dialog.value = "disable";
@@ -214,7 +216,12 @@ onMounted(loadMembers);
           {{ t("page.members.description") }}
         </p>
       </div>
-      <UiButton variant="primary" @click="openInvite">
+      <UiButton
+        variant="primary"
+        :disabled="auth.isDemoAccount"
+        :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
+        @click="openInvite"
+      >
         {{ t("page.members.invite") }}
       </UiButton>
     </header>
@@ -245,7 +252,12 @@ onMounted(loadMembers);
           <UiButton
             size="sm"
             variant="danger"
-            :disabled="row.status !== 'active' || row.id === auth.user?.id"
+            :disabled="
+              row.status !== 'active' ||
+              row.id === auth.user?.id ||
+              auth.isDemoAccount
+            "
+            :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
             @click="openDisable(row)"
           >
             {{ t("page.members.disable") }}

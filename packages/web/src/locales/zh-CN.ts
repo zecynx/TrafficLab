@@ -12,6 +12,7 @@ export default {
     logout: "退出登录",
     login: "登录",
     userMenu: "用户菜单",
+    demoBanner: "演示实例 · 每日 03:17 UTC 重置",
     nav: {
       home: "概览",
       overview: "运营概览",
@@ -680,6 +681,7 @@ export default {
     previous: "上一页",
     next: "下一页",
     actions: "操作",
+    demoGuarded: "演示实例不允许此操作",
   },
   error: {
     unauthorized: "登录状态已失效，请重新登录。",
@@ -715,6 +717,7 @@ export default {
     qj_error: "QueryJudge 请求失败，请检查连接配置后重试。",
     trust_requires_human:
       "该动作当前需要人工确认，API Token 调用已被拒绝（trust_requires_human）。",
+    demo_guarded: "演示实例不允许此操作",
     unknown: "发生未知错误。",
   },
 };

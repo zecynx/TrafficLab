@@ -140,7 +140,9 @@ async function loadTrust(): Promise<void> {
 onMounted(loadTrust);
 
 async function toggleMode(row: TrustRow): Promise<void> {
-  if (!canWrite.value || pendingAction.value !== null) return;
+  if (!canWrite.value || auth.isDemoAccount || pendingAction.value !== null) {
+    return;
+  }
 
   const next: TrustMode = row.currentMode === "auto" ? "confirm" : "auto";
   pendingAction.value = row.action;
@@ -217,7 +219,11 @@ async function toggleMode(row: TrustRow): Promise<void> {
             size="sm"
             variant="ghost"
             :loading="pendingAction === row.action"
-            :disabled="pendingAction !== null && pendingAction !== row.action"
+            :disabled="
+              auth.isDemoAccount ||
+              (pendingAction !== null && pendingAction !== row.action)
+            "
+            :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
             @click="toggleMode(row)"
           >
             {{

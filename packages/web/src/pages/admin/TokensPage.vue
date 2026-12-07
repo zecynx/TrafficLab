@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { apiErrorMessage } from "../../api/error-message";
 import AdminModal from "../../components/AdminModal.vue";
 import SecretReveal from "../../components/SecretReveal.vue";
+import { useAuthStore } from "../../stores/auth";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
@@ -38,6 +39,7 @@ interface SecretState {
 type Dialog = "create" | "revoke" | null;
 
 const { t, te } = useI18n();
+const auth = useAuthStore();
 
 const tokens = ref<ApiTokenRow[]>([]);
 const loading = ref(false);
@@ -98,12 +100,14 @@ const columns = computed<UiTableColumn<ApiTokenRow>[]>(() => [
 ]);
 
 function openCreate(): void {
+  if (auth.isDemoAccount) return;
   tokenName.value = "";
   formError.value = null;
   dialog.value = "create";
 }
 
 function openRevoke(token: ApiTokenRow): void {
+  if (auth.isDemoAccount) return;
   selected.value = token;
   formError.value = null;
   dialog.value = "revoke";
@@ -169,7 +173,12 @@ onMounted(loadTokens);
         <h1 class="admin-title">{{ t("page.tokens.title") }}</h1>
         <p class="admin-description">{{ t("page.tokens.description") }}</p>
       </div>
-      <UiButton variant="primary" @click="openCreate">
+      <UiButton
+        variant="primary"
+        :disabled="auth.isDemoAccount"
+        :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
+        @click="openCreate"
+      >
         {{ t("page.tokens.create") }}
       </UiButton>
     </header>
@@ -200,7 +209,8 @@ onMounted(loadTokens);
           <UiButton
             size="sm"
             variant="danger"
-            :disabled="row.revokedAt !== null"
+            :disabled="row.revokedAt !== null || auth.isDemoAccount"
+            :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
             @click="openRevoke(row)"
           >
             {{ t("page.tokens.revoke") }}

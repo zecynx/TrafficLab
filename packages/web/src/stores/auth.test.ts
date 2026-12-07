@@ -34,6 +34,16 @@ const BOB: MeResponse = {
   role: "viewer",
 };
 
+const DEMO_ADMIN: MeResponse = {
+  user: {
+    id: "demo-admin",
+    email: "demo-admin@trafficlab.dev",
+    name: "Demo Admin",
+  },
+  tenant: { id: "tenant-demo", name: "Demo" },
+  role: "tenant_admin",
+};
+
 beforeEach(() => {
   setActivePinia(createPinia());
 });
@@ -44,6 +54,23 @@ afterEach(() => {
 });
 
 describe("auth store", () => {
+  it("flags only the fixed demo accounts", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(200, DEMO_ADMIN))
+      .mockResolvedValueOnce(jsonResponse(200, ALICE));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const auth = useAuthStore();
+    expect(auth.isDemoAccount).toBe(false);
+
+    await auth.refreshUser();
+    expect(auth.isDemoAccount).toBe(true);
+
+    await auth.refreshUser();
+    expect(auth.isDemoAccount).toBe(false);
+  });
+
   it("refreshUser ignores stale responses via seq", async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();

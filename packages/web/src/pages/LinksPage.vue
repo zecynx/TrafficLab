@@ -129,7 +129,7 @@ function openEdit(link: Link): void {
 }
 
 function openDelete(link: Link): void {
-  if (!canWrite.value) return;
+  if (!canWrite.value || auth.isDemoAccount) return;
   selected.value = link;
   formError.value = null;
   dialog.value = "delete";
@@ -378,7 +378,13 @@ const columns = computed<UiTableColumn<Link>[]>(() => {
                   : t("page.links.test")
               }}
             </UiButton>
-            <UiButton size="sm" variant="danger" @click="openDelete(row)">
+            <UiButton
+              size="sm"
+              variant="danger"
+              :disabled="auth.isDemoAccount"
+              :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
+              @click="openDelete(row)"
+            >
               {{ t("page.links.delete") }}
             </UiButton>
           </div>

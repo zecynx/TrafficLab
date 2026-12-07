@@ -1383,7 +1383,7 @@ function openConclude(): void {
 }
 
 function openDelete(): void {
-  if (experiment.value === null || !canDelete.value) return;
+  if (experiment.value === null || !canDelete.value || auth.isDemoAccount) return;
   formError.value = null;
   dialog.value = "delete";
 }
@@ -1780,7 +1780,8 @@ async function submitDelete(): Promise<void> {
           <UiButton
             v-if="canDelete"
             variant="ghost"
-            :disabled="busy !== null"
+            :disabled="busy !== null || auth.isDemoAccount"
+            :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
             @click="openDelete"
           >
             {{ t("page.experimentDetail.delete") }}

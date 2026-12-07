@@ -4,6 +4,17 @@ import { ApiError, api } from "../api/client";
 
 export type UserRole = "tenant_admin" | "experimenter" | "viewer";
 
+/**
+ * Demo deployments sign visitors in as fixed accounts, and `/api/auth/me`
+ * exposes no demo flag (the worker's `DEMO_MODE` is deployment-only). Mirror
+ * the worker's `DEMO_ACCOUNT_EMAILS` so the UI can soften guarded actions;
+ * the REST/MCP guard stays the enforcement.
+ */
+export const DEMO_ACCOUNT_EMAILS: ReadonlySet<string> = new Set([
+  "demo-admin@trafficlab.dev",
+  "demo-experimenter@trafficlab.dev",
+]);
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -43,6 +54,10 @@ export const useAuthStore = defineStore("auth", () => {
   let setupRequest: Promise<boolean> | null = null;
 
   const isAuthenticated = computed(() => user.value !== null);
+  /** True when the signed-in account is one of the fixed demo visitors. */
+  const isDemoAccount = computed(
+    () => user.value !== null && DEMO_ACCOUNT_EMAILS.has(user.value.email),
+  );
 
   function currentMe(): MeResponse | null {
     if (user.value === null || tenant.value === null || role.value === null) {
@@ -144,6 +159,7 @@ export const useAuthStore = defineStore("auth", () => {
     meLoaded,
     setupNeeded,
     isAuthenticated,
+    isDemoAccount,
     fetchMe,
     refreshUser,
     login,
