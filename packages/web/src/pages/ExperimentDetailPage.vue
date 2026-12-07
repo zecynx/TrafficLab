@@ -242,6 +242,7 @@ interface VariantInput {
 
 type StatusAction = "start" | "pause" | "resume" | "archive";
 type Dialog = "edit" | "conclude" | "delete" | "attach" | null;
+type ExportFormat = "csv" | "json";
 
 /** The layer bucket space is `[0, 10000)`, so 100 buckets is one percent. */
 const BUCKET_COUNT = 10_000;
@@ -279,6 +280,8 @@ const reportLoading = ref(false);
 const reportBusy = ref(false);
 const reportError = ref<string | null>(null);
 const reportRefreshError = ref<string | null>(null);
+const exportBusy = ref<ExportFormat | null>(null);
+const exportError = ref<string | null>(null);
 
 /**
  * The worker exposes no read-back for an experiment's saved link CSVs, so the
@@ -397,6 +400,8 @@ async function loadExperiment(): Promise<void> {
     experiment.value = null;
     report.value = null;
     reportError.value = null;
+    reportRefreshError.value = null;
+    exportError.value = null;
     resetLinkForms();
     loading.value = false;
     loadError.value = t("error.not_found");
@@ -410,6 +415,7 @@ async function loadExperiment(): Promise<void> {
     report.value = null;
     reportError.value = null;
     reportRefreshError.value = null;
+    exportError.value = null;
     resetLinkForms();
   }
 
@@ -506,6 +512,59 @@ async function refreshReport(): Promise<void> {
     }
   } finally {
     reportBusy.value = false;
+  }
+}
+
+/** Save an export response as a file without leaving the page. */
+function downloadFile(
+  content: string,
+  mimeType: string,
+  filename: string,
+): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = "noopener";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  // Give the browser a tick to start the download before dropping the blob.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/**
+ * Export the live report. CSV returns `{ csv }` and JSON returns the full
+ * `report.get` payload, so both formats stay in sync with the page's numbers.
+ * Reads are open to every authenticated role, so no `canWrite` guard here.
+ */
+async function exportReport(format: ExportFormat): Promise<void> {
+  const exp = experiment.value;
+  if (exp === null || exportBusy.value !== null) return;
+
+  exportBusy.value = format;
+  exportError.value = null;
+  try {
+    const payload = await api<ReportPayload | { csv: string }>(
+      "/api/actions/report.export",
+      {
+        method: "POST",
+        body: JSON.stringify({ experiment_id: exp.id, format }),
+      },
+    );
+    const isCsv = format === "csv" && "csv" in payload;
+    downloadFile(
+      isCsv ? payload.csv : JSON.stringify(payload, null, 2),
+      isCsv
+        ? "text/csv;charset=utf-8"
+        : "application/json;charset=utf-8",
+      `report-${exp.id}.${format}`,
+    );
+  } catch (cause) {
+    // Navigating away mid-export must not show the error on another page.
+    if (experiment.value?.id === exp.id) exportError.value = messageFor(cause);
+  } finally {
+    exportBusy.value = null;
   }
 }
 
@@ -1864,8 +1923,39 @@ async function submitDelete(): Promise<void> {
         :title="t('page.experimentReport.title')"
         :description="t('page.experimentReport.description')"
       >
-        <template v-if="canWrite" #actions>
+        <template #actions>
           <UiButton
+            size="sm"
+            variant="secondary"
+            :loading="exportBusy === 'csv'"
+            :disabled="
+              exportBusy !== null || experiment.metrics.length === 0
+            "
+            @click="exportReport('csv')"
+          >
+            {{
+              exportBusy === "csv"
+                ? t("page.experimentReport.exporting")
+                : t("page.experimentReport.exportCsv")
+            }}
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant="secondary"
+            :loading="exportBusy === 'json'"
+            :disabled="
+              exportBusy !== null || experiment.metrics.length === 0
+            "
+            @click="exportReport('json')"
+          >
+            {{
+              exportBusy === "json"
+                ? t("page.experimentReport.exporting")
+                : t("page.experimentReport.exportJson")
+            }}
+          </UiButton>
+          <UiButton
+            v-if="canWrite"
             size="sm"
             variant="secondary"
             :loading="reportBusy"
@@ -1884,6 +1974,10 @@ async function submitDelete(): Promise<void> {
 
         <p v-if="reportRefreshError" class="detail-error" role="alert">
           {{ reportRefreshError }}
+        </p>
+
+        <p v-if="exportError" class="detail-error" role="alert">
+          {{ exportError }}
         </p>
 
         <p v-if="experiment.metrics.length === 0" class="detail-state">

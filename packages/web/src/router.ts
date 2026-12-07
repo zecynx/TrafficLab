@@ -14,6 +14,7 @@ import LayersPage from "./pages/LayersPage.vue";
 import LinksPage from "./pages/LinksPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import MetricsPage from "./pages/MetricsPage.vue";
+import OverviewPage from "./pages/OverviewPage.vue";
 import PlaygroundPage from "./pages/PlaygroundPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import TrustPage from "./pages/TrustPage.vue";
@@ -66,6 +67,11 @@ export const routes: RouteRecordRaw[] = [
         path: "",
         name: "home",
         component: HomeView,
+      },
+      {
+        path: "overview",
+        name: "overview",
+        component: OverviewPage,
       },
       {
         path: "layers",

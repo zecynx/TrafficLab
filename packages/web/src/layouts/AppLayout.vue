@@ -9,6 +9,7 @@ import UiButton from "../ui/UiButton.vue";
 interface NavItem {
   key:
     | "home"
+    | "overview"
     | "layers"
     | "experiments"
     | "metrics"
@@ -24,6 +25,7 @@ interface NavItem {
 
 const NAV_ITEMS: readonly NavItem[] = [
   { key: "home", to: "/", roles: null },
+  { key: "overview", to: "/overview", roles: null },
   { key: "layers", to: "/layers", roles: null },
   { key: "experiments", to: "/experiments", roles: null },
   { key: "metrics", to: "/metrics", roles: null },
