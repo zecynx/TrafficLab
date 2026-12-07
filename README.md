@@ -251,12 +251,12 @@ Demo 账号调用以下动作会返回 `403 { "error": "demo_guarded" }`，Web U
   - **2 个层**：`搜索排序`、`页面 UI`；
   - **3 个实验**：`搜索结果排序 v2`（running）、`搜索结果排序 v1`（concluded，记录了 `rollout treatment` 结论）、`新版筛选组件`（draft）；
   - **3 个指标**：CTR（`rate`）、人均点击（`count`）、退出率（`rate` + guardrail，`lower_better`）；
-  - running / concluded 两个实验各有 **14 天**合成 rollup 历史，数值由确定性伪随机（mulberry32）生成，同一天重置可复现；曝光对称分配，因此 SRM 平衡。running 实验的 treatment CTR 约 10% vs 对照 8%、人均点击约 2.05 vs 1.7，主指标显著且护栏不恶化，打开报告即可看到 `rollout` 建议结论；
-  - 种子走与 Cron 相同的 `refreshReportSnapshot` 写入报告快照，概览页与实验列表徽标不会与实时报告脱节。
+  - running / concluded 两个实验各有 **14 天**合成 rollup 历史，数值由确定性伪随机（mulberry32）生成，同一天重置可复现；曝光近似均分（带小幅日抖动），SRM 仍保持平衡。running 实验的 treatment CTR 约 10% vs 对照 8%、人均点击约 2.05 vs 1.7，主指标显著且护栏不恶化，打开报告即可看到 `rollout` 建议结论；
+  - 种子走与 Cron 相同的 `refreshReportSnapshot` 写入报告快照，种子时快照与实时报告一致；演示期间新增事件需手动刷新（`report.refresh`）或等待 03:17 UTC 重置。
 
 ### 部署 demo 实例
 
-命名环境**不继承**默认环境的 bindings 与 triggers，`[env.demo]` 已重新声明全部 D1 / KV / Queue / Assets，但 id 是占位符。一次性创建资源：
+命名环境**不继承**默认环境的 bindings（`[env.demo]` 已重新声明全部 D1 / KV / Queue / Assets，但 id 是占位符）；`triggers` 则是**可继承**的，只是 demo 显式覆盖了它（见下方 triggers 语义）。一次性创建资源：
 
 ```bash
 pnpm --filter worker exec wrangler d1 create trafficlab-demo
@@ -279,7 +279,7 @@ pnpm --filter worker exec wrangler deploy --env demo
 ```
 
 `demo` 环境没有独立 `deploy.sh`；请保持「迁移 → 构建 → 发布」顺序，不要只跑最后一条 `wrangler deploy --env demo`。
-- **triggers 语义**：`[env.demo.triggers]` 目前只有 `"17 3 * * *"`（demo 重置）。命名环境不继承默认环境的 `[triggers]`，所以 demo 实例**没有**去重清理（`37 3 * * *`）、报告快照刷新（`13,43 * * * *`）与 QJ 轮次同步（`23,53 * * * *`）。需要这些任务时，必须在 `[env.demo.triggers].crons` 中显式追加对应表达式；纯公开演示通常不需要（种子已写快照）。
+- **triggers 语义**：`triggers` 在 Wrangler 中是**可继承**键——若 `[env.demo]` 完全不声明 `triggers`，demo 会沿用顶层 `[triggers]` 的全部三个 cron。当前 `[env.demo.triggers].crons` 只声明了 `"17 3 * * *"`（demo 重置），该块会**整体替换**顶层列表，所以 demo 实例目前**只跑**这一个定时任务，没有去重清理（`37 3 * * *`）、报告快照刷新（`13,43 * * * *`）与 QJ 轮次同步（`23,53 * * * *`）。需要这些任务时，必须在 `[env.demo.triggers].crons` 中**显式追加**对应表达式（不是删掉该块——删掉会继承全部三个默认 cron）；纯公开演示通常不需要（种子已写快照）。
 - **首次种子**：新部署的 demo 库是空的，第一次演示数据由 03:17 UTC 的 Cron 写入。在首次重置跑完之前 `/setup` 仍会开放（首个访客可能注册成管理员），请在对外开放访问前先让一次重置完成；目前没有独立的一键种子命令。
 - **本地演练**：先应用本地迁移，再用测试用 scheduled 端点手动触发一次重置：
 
@@ -766,7 +766,7 @@ curl -sS https://trafficlab.example.com/api/actions/report.export \
   ```
 
   `extend` 等没有变体的结论不输出 `variant_key` 字段。CSV **不包含** `qj` / `sb` 列；需要这些区块时请导出 JSON。
-- **CSV 注入安全**：文本单元格若以 `=`、`+`、`-`、`@` 开头，会先加 `'` 前缀（例如指标名 `=SUM(A1)` 导出为 `'=SUM(A1)`），避免被电子表格当公式执行；数值单元格不会加前缀，保证与 JSON 数值一致。含逗号、双引号或换行的单元格按 RFC 4180 加引号。
+- **CSV 注入安全**：文本单元格若以 `=`、`+`、`-`、`@` 开头，会先加 `'` 前缀（例如指标名 `=SUM(A1)` 导出为 `'=SUM(A1)`），避免被电子表格当公式执行；数值单元格不会加前缀，保证与 JSON 数值一致。RFC 4180 引号只完整作用于**数据行单元格**；`#` 元行是注释而非逐字段记录，只对 `key=value` 中的值加引号。
 - **换行与编码**：CSV 使用 LF（`\n`）换行并以一个换行结尾，**不写 UTF-8 BOM**。Excel 直接双击可能把中文显示为乱码，请用「数据 → 从文本 / CSV 导入」并选择 UTF-8，或直接使用 JSON。
 - Web UI 的「下载 CSV / 下载 JSON」分别保存为 `report-<experiment-id>.csv` / `report-<experiment-id>.json`（`text/csv;charset=utf-8` / `application/json;charset=utf-8`）；实验没有挂载指标时按钮禁用。
 
@@ -1074,7 +1074,7 @@ pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/
 - QueryJudge 编排 v1 自动使用 QJ 的第一个项目与最多两个 enabled LLM config，TrafficLab 内没有项目 / LLM config 选择器。
 - QJ 轮次完结依赖 QJ 实例真实可用的 LLM provider：LLM 任务失败时轮次会停在 `rating`，TrafficLab 不会替你判定完结；可在 QJ 侧用 `annotate/fallback` 降级为人工双评后完结（见 [spike A](docs/spikes/2026-12-06-spike-a-queryjudge-driveability.md)）。
 - QueryJudge 没有 delete-round API；TrafficLab 对失败轮次只标记 `failed`、不删除远端数据。每次重新发起都会产生新 batch，旧批次留在 QJ，报告只展示最新 batch。
-- `link.qjFail` 只应在没有 `link.qjLaunch` 在途时使用：它会把在途的 `creating` / `rating` 行一并判为失败（这是预期语义）。T7 已关闭相反方向的竞态——在途 launch 的 `rating` 写回不会再复活 `operator_force_fail`；但 launch 的失败 `catch` 分支仍可能覆盖该错误归因（见下方 backlog）。
+- `link.qjFail` 只应在没有 `link.qjLaunch` 在途时使用：它会把在途的 `creating` / `rating` 行一并判为失败（这是预期语义）。本轮已关闭相反方向的竞态——在途 launch 的 `rating` 写回不会再复活 `operator_force_fail`；但 launch 的失败 `catch` 分支仍可能覆盖该错误归因（见下方 backlog）。
 - `report.get` 的 QJ 对比 v1 只展示 NDCG@10；更丰富的 k 值与逐类别指标已在追踪行完整保存，但尚未在报告中展示。`qj` / `sb` 区块实时计算，不进入报告快照。
 - 实验联动 CSVs 没有读取接口：再次启用并保存 QJ 配置时必须重新填写查询集与全部变体结果。
 - 每个租户可以有多个 QJ 连接，但实验自动绑定最早创建的一个，v1 没有连接选择器；已绑定实验不会自动改绑。被实验绑定引用的 QJ 连接不能删除（`409 link_in_use`）。
@@ -1090,7 +1090,7 @@ pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/
 - **`link.qjLaunch` 失败分支无条件写回**：`catch` 块仍会直接用本次错误摘要把追踪行置为 `failed`，可能覆盖操作者 `link.qjFail` 写入的 `operator_force_fail` 归因（状态仍是 `failed`，只是错误来源被替换）。彻底修复需把该写回也谓词化。
 - **托管 MCP 仍无 SSE / GET / OAuth / 服务端会话状态**：当前是 POST-only JSON-RPC 子集；需要流式传输或 OAuth 的客户端请使用 stdio，或等待后续里程碑。
 - **CSV 注入防护的边界**：只识别单元格首字符；以空格 / tab 等前导空白再接 `=`、`+`、`-`、`@` 的文本未额外加固。指标名包含换行时会生成 RFC 4180 多行字段（合法 CSV，但不是每行一条记录）。
-- **首页仍是占位文案**：M7 的运营概览按 v1 决策落在独立 `/overview` 路由与侧边栏入口，没有替换根 `/` 页面。
+- **首页仍是占位文案**：v1 把运营概览放在独立 `/overview` 路由与侧边栏入口，没有替换根 `/` 页面。
 
 ## 与 QueryJudge / CaseLoop 的三姐妹关系
 

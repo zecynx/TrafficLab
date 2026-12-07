@@ -45,11 +45,11 @@ not_found_handling = "single-page-application"
 # ---------------------------------------------------------------------------
 # Demo instance (public showcase). Deploy with `wrangler deploy --env demo`
 # (local: `wrangler dev --env demo`). Named environments do NOT inherit
-# bindings or triggers, so everything is redeclared here with placeholder ids
-# to replace when provisioning. DEMO_MODE lives only in this environment: a
-# default self-hosted deploy has no demo guard, no seeded accounts, and no
-# daily reseed. The daily reseed trigger is declared with the other demo
-# schedule wiring.
+# bindings, so everything is redeclared here with placeholder ids to replace
+# when provisioning. `triggers` IS inheritable, but the demo block below
+# overrides it on purpose (see its comment). DEMO_MODE lives only in this
+# environment: a default self-hosted deploy has no demo guard, no seeded
+# accounts, and no daily reseed.
 # ---------------------------------------------------------------------------
 [env.demo]
 name = "trafficlab-demo"
@@ -77,8 +77,10 @@ max_batch_size = 10
 max_retries = 3
 
 # Daily demo reseed at 03:17 UTC, same cadence as QueryJudge's demo instance.
-# Named environments do not inherit triggers, so the demo schedule is declared
-# explicitly here — see src/cron/demo-reset.ts.
+# `triggers` is inheritable: if this block were omitted, the demo env would
+# inherit all three top-level schedules. Declaring it replaces the top-level
+# cron list wholesale, so the demo runs only the reseed below. Add any extra
+# cron explicitly here — see src/cron/demo-reset.ts.
 [env.demo.triggers]
 crons = ["17 3 * * *"]
 
