@@ -39,6 +39,26 @@ const ALLOWED_LIFECYCLE_ACTIONS = [
   "experiment.conclude",
 ] as const;
 
+/**
+ * What each guarded action answers to the missing-target probe `{ id }` when
+ * the guard is off and dispatch is reached: 404 from the domain lookup, 400
+ * from input validation. Pinned per action so a regression that turns the
+ * call into a 401/500 (or the guard leaking into non-demo mode) cannot pass.
+ */
+const MISSING_TARGET_STATUS: Record<
+  (typeof GUARDED_ACTIONS)[number],
+  400 | 404
+> = {
+  "experiment.delete": 404,
+  "layer.delete": 404,
+  "link.delete": 404,
+  "token.create": 400,
+  "token.revoke": 404,
+  "member.disable": 404,
+  "member.invite": 400,
+  "trust.set": 400,
+};
+
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS!);
 });
@@ -95,6 +115,42 @@ async function callAction(
   );
 }
 
+interface ToolsCallOutcome {
+  isError: boolean;
+  text: string;
+}
+
+/** Call one MCP tool over the hosted transport with a session cookie. */
+async function callTool(
+  cookie: string,
+  tool: string,
+  args: Record<string, unknown>,
+  targetEnv: Env = demoEnv,
+): Promise<ToolsCallOutcome> {
+  const res = await app.request(
+    `${BASE}/api/mcp`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: tool, arguments: args },
+      }),
+    },
+    targetEnv,
+  );
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as {
+    result?: { isError?: boolean; content?: Array<{ text?: string }> };
+  };
+  return {
+    isError: body.result?.isError === true,
+    text: body.result?.content?.[0]?.text ?? "",
+  };
+}
+
 describe("isDemoMode", () => {
   it("is true only for the exact DEMO_MODE value", () => {
     expect(isDemoMode(testEnv)).toBe(false);
@@ -111,6 +167,9 @@ describe("demoGuard", () => {
     for (const name of GUARDED_ACTIONS) {
       const res = await callAction(name, cookie);
       const body = (await res.json()) as { error?: string };
+      // Dispatch was reached: the missing target is a domain/validation answer,
+      // not a 401/403/500.
+      expect(res.status, name).toBe(MISSING_TARGET_STATUS[name]);
       expect(body.error, name).not.toBe("demo_guarded");
     }
   });
@@ -152,5 +211,40 @@ describe("demoGuard", () => {
     const res = await callAction("experiment.delete", cookie, demoEnv);
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "not_found" });
+  });
+});
+
+describe("demoGuard over the hosted MCP transport", () => {
+  it("blocks guarded tools for a demo session", async () => {
+    const { cookie } = await seedUser(DEMO_ADMIN_EMAIL);
+
+    // One probe per guarded action reachable from MCP (token.* is sessionOnly
+    // and therefore absent from the MCP catalog, so it cannot be addressed).
+    const calls = [
+      ["experiment_delete", { id: "missing" }],
+      ["layer_delete", { id: "missing" }],
+      ["link_delete", { id: "missing" }],
+      ["member_disable", { id: "missing" }],
+      ["member_invite", { email: "x@example.com", name: "X", role: "viewer" }],
+      ["trust_set", { action: "layer.create", mode: "auto" }],
+    ] as const;
+
+    for (const [tool, args] of calls) {
+      const outcome = await callTool(cookie, tool, args);
+      expect(outcome.isError, tool).toBe(true);
+      expect(outcome.text, tool).toBe("error: demo_guarded (HTTP 403)");
+    }
+  });
+
+  it("still runs lifecycle tools for a demo session", async () => {
+    const { cookie } = await seedUser(DEMO_ADMIN_EMAIL);
+
+    const outcome = await callTool(cookie, "experiment_start", {
+      id: "missing",
+    });
+    // The guard let the call through: the missing experiment is a plain domain
+    // 404, never demo_guarded.
+    expect(outcome.isError).toBe(true);
+    expect(outcome.text).toBe("error: not_found (HTTP 404)");
   });
 });

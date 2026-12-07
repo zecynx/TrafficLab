@@ -1,3 +1,7 @@
+import { eq } from "drizzle-orm";
+import type { Actor } from "../actions/types";
+import { createDb, type DrizzleDb } from "../db/client";
+import { users } from "../db/schema";
 import type { Env } from "../env";
 
 /**
@@ -15,10 +19,62 @@ export const DEMO_ACCOUNT_EMAILS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Destructive actions a demo visitor must not be able to perform: deleting
+ * configuration, minting/revoking credentials, changing membership, and
+ * flipping the trust policy. The experiment lifecycle (start / pause / resume
+ * / conclude) is intentionally absent — the demo walkthrough must reach a
+ * conclusion before the daily reseed.
+ */
+export const DEMO_GUARDED_ACTIONS: ReadonlySet<string> = new Set([
+  "experiment.delete",
+  "layer.delete",
+  "link.delete",
+  "token.create",
+  "token.revoke",
+  "member.disable",
+  "member.invite",
+  "trust.set",
+]);
+
+/**
  * Demo features exist only when the deployment opts in via the wrangler
  * `[env.demo]` environment. Any other value (unset, "false", "1", …) keeps
  * every demo feature inert so self-hosted deployments are unaffected.
  */
 export function isDemoMode(env: Pick<Env, "DEMO_MODE">): boolean {
   return env.DEMO_MODE === "true";
+}
+
+async function isDemoAccount(
+  db: DrizzleDb,
+  userId: string,
+): Promise<boolean> {
+  const [user] = await db
+    .select({ email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  return user !== undefined && DEMO_ACCOUNT_EMAILS.has(user.email);
+}
+
+/**
+ * The single demo-vandalism predicate shared by every command surface: the
+ * REST command middleware and the hosted MCP transport both resolve the action
+ * name first and then call this. Keeping the check in one place means a new
+ * surface cannot silently bypass the guard.
+ *
+ * Cheap checks (demo mode, guarded name, system actor) run before the demo
+ * account lookup, so reads and lifecycle commands add no queries.
+ */
+export async function isDemoGuarded(
+  env: Env,
+  actor: Pick<Actor, "userId">,
+  actionName: string,
+): Promise<boolean> {
+  if (!isDemoMode(env)) return false;
+  if (!DEMO_GUARDED_ACTIONS.has(actionName)) return false;
+  if (actor.userId === null) return false;
+
+  return await isDemoAccount(createDb(env), actor.userId);
 }

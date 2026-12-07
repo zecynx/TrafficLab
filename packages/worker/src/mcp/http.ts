@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { ActionError, dispatchAction } from "../actions";
 import { createDb } from "../db/client";
+import { isDemoGuarded } from "../demo/gate";
 import { sanitizeError } from "../errors";
 import { requireAuth, type AppEnv } from "../middleware/auth";
 import {
@@ -177,6 +178,14 @@ async function callTool(
 
   const args = isObject(params.arguments) ? params.arguments : {};
   try {
+    // Same vandalism guard as the REST command layer. A session cookie is an
+    // accepted MCP credential, so without this a demo visitor could run
+    // destructive tools through the transport. Throwing keeps the denial on
+    // the existing domain-error envelope (`error: <code> (HTTP <status>)`).
+    if (await isDemoGuarded(c.env, actor, action.name)) {
+      throw new ActionError(403, "demo_guarded");
+    }
+
     const output = await dispatchAction(
       {
         db: createDb(c.env),
