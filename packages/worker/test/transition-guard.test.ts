@@ -8,6 +8,7 @@ import {
   pauseExperiment as pauseExperimentAction,
   resumeExperiment as resumeExperimentAction,
   startExperiment as startExperimentAction,
+  updateExperiment as updateExperimentAction,
 } from "../src/actions/experiment";
 import type { ActionContext } from "../src/actions/types";
 import { createDb, type DrizzleDb } from "../src/db/client";
@@ -474,5 +475,73 @@ describe("experiment transition guard", () => {
         { id: created.id },
       ),
     ).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+});
+
+describe("experiment update guard", () => {
+  it("lets only one of two concurrent updates claim the same config version", async () => {
+    const cookie = await register();
+    const { tenantId, userId } = await tenantAndUser();
+    const layerId = await makeLayer(cookie);
+    const created = await createExperimentBody(cookie, layerId);
+    const ctx = () => actionContext(db, tenantId, userId);
+
+    // Two non-structural updates both read max(version) = 1 and therefore both
+    // compute version 2. The winner commits inside the loser's batch window; the
+    // loser must be a clean 409, not an unhandled unique-index collision (500).
+    const racingDb = withPreBatch(db, async () => {
+      const winner = await updateExperimentAction.handler(ctx(), {
+        id: created.id,
+        name: "Winner",
+      });
+      expect(winner).toMatchObject({ configVersion: 2 });
+    });
+
+    await expect(
+      updateExperimentAction.handler(actionContext(racingDb, tenantId, userId), {
+        id: created.id,
+        name: "Loser",
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "experiment_locked" });
+
+    const [row] = await db
+      .select({ name: experiments.name })
+      .from(experiments)
+      .where(eq(experiments.id, created.id));
+    expect(row?.name).toBe("Winner");
+    expect(await versionsOf(created.id)).toEqual([1, 2]);
+  });
+
+  it("rejects a transition that raced an update before its batch with a clean 409", async () => {
+    const cookie = await register();
+    const { tenantId, userId } = await tenantAndUser();
+    const layerId = await makeLayer(cookie);
+    const created = await createExperimentBody(cookie, layerId);
+    const ctx = () => actionContext(db, tenantId, userId);
+
+    // The update commits version 2 but leaves the status at draft, so only the
+    // version-slot predicate can reject the transition's batch.
+    const racingDb = withPreBatch(db, async () => {
+      const winner = await updateExperimentAction.handler(ctx(), {
+        id: created.id,
+        name: "Updated before start",
+      });
+      expect(winner).toMatchObject({ configVersion: 2 });
+    });
+
+    await expect(
+      startExperimentAction.handler(
+        actionContext(racingDb, tenantId, userId),
+        { id: created.id },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "invalid_status" });
+
+    expect(await statusOf(created.id)).toBe("draft");
+    expect(await versionsOf(created.id)).toEqual([1, 2]);
+    const [row] = await db
+      .select({ name: experiments.name })
+      .from(experiments)
+      .where(eq(experiments.id, created.id));
+    expect(row?.name).toBe("Updated before start");
   });
 });

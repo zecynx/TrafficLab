@@ -780,9 +780,9 @@ export const updateExperiment = defineAction<
     // absolute variant sub-ranges) share one predicate, so a concurrent status
     // transition (start/pause/conclude) or layer allocation turns the whole
     // guarded batch into no-ops instead of letting the check-then-act race
-    // land. The experiment row update carries the same predicate whenever the
-    // sub-ranges are rewritten, which makes results[0] the signal that the
-    // guarded batch lost the race.
+    // land. The experiment row update carries the same predicate plus the
+    // version slot, which makes results[0] the signal that the guarded batch
+    // lost the race.
     const tenantId = ctx.actor.tenantId;
     const statusGuard = sql`EXISTS (
       SELECT 1 FROM experiments
@@ -795,19 +795,28 @@ export const updateExperiment = defineAction<
     // `-1` can never match a real counter and keeps the SQL free of null binds
     // if that ever changes.
     const guardVersion = layerVersion ?? -1;
+    // Two racing writers read the same max(version) and compute the same next
+    // version. Claiming the slot is part of every write below, so only one can
+    // commit and the loser becomes a clean 409 instead of a unique-index 500.
+    const versionGuard = sql`NOT EXISTS (
+      SELECT 1 FROM config_versions
+      WHERE experiment_id = ${experiment.id}
+        AND version = ${version}
+    )`;
     const allocationGuard = allocationGuarded
       ? sql`${statusGuard} AND EXISTS (
           SELECT 1 FROM layers
           WHERE id = ${experiment.layerId}
             AND tenant_id = ${tenantId}
             AND allocation_version = ${guardVersion}
-        )`
-      : statusGuard;
+        ) AND ${versionGuard}`
+      : sql`${statusGuard} AND ${versionGuard}`;
 
     const updateConditions = [
       eq(experiments.id, experiment.id),
       eq(experiments.tenantId, tenantId),
       inArray(experiments.status, ["draft", "paused"]),
+      versionGuard,
     ];
     if (allocationGuarded) {
       updateConditions.push(
@@ -863,10 +872,11 @@ export const updateExperiment = defineAction<
       }
     }
 
+    const versionId = crypto.randomUUID();
     statements.push(
       ctx.db.insert(configVersions).select(sql`
         SELECT
-          ${crypto.randomUUID()}, ${experiment.id}, ${version},
+          ${versionId}, ${experiment.id}, ${version},
           ${changes.length > 0 ? changes.join("; ") : "updated"},
           ${JSON.stringify(buildSnapshot(updatedExperiment, variantRows))},
           ${Math.floor(now.getTime() / 1000)}
@@ -875,6 +885,11 @@ export const updateExperiment = defineAction<
     );
 
     if (rangeChanged) {
+      // The layer version bump must only happen when this batch also recorded
+      // its config version: a lost race must not burn an allocation version and
+      // make every later writer look like an allocation conflict. Checking the
+      // per-batch version row id proves the insert above landed (a competing
+      // writer would have inserted its own id at a different slot).
       statements.push(
         ctx.db
           .update(layers)
@@ -884,9 +899,10 @@ export const updateExperiment = defineAction<
               eq(layers.id, experiment.layerId),
               eq(layers.tenantId, tenantId),
               eq(layers.allocationVersion, guardVersion),
-              // Same gate as the row update: a status conflict must not burn a
-              // version (otherwise a lost race looks like an allocation conflict).
               statusGuard,
+              sql`EXISTS (
+                SELECT 1 FROM config_versions WHERE id = ${versionId}
+              )`,
             ),
           ),
       );

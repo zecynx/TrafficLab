@@ -266,6 +266,59 @@ describe("event.ingest queue size guard", () => {
     expect(out).toEqual({ accepted: 100, invalid: 0, invalid_samples: [] });
     expect(send).toHaveBeenCalledTimes(1);
   });
+
+  it("delivers a message of exactly 128KiB and rejects one byte over", async () => {
+    const { tenantId, actor } = await seedActor();
+    const experimentId = await seedExperiment(tenantId, actor.userId!);
+
+    /** One event padded so its single-event queue message is exactly `bytes`. */
+    function eventOfSize(bytes: number): EventInput {
+      const base = makeEvent({
+        experiment_id: experimentId,
+        props: { payload: "" },
+      });
+      const overhead = messageBytes({ events: [base] });
+      const padding = bytes - overhead;
+      expect(padding).toBeGreaterThanOrEqual(0);
+      return { ...base, props: { payload: "x".repeat(padding) } };
+    }
+
+    const exact = eventOfSize(MAX_QUEUE_MESSAGE_BYTES);
+    expect(messageBytes({ events: [exact] })).toBe(MAX_QUEUE_MESSAGE_BYTES);
+
+    const exactQueue = mockQueue();
+    const exactOut = (await dispatchAction(
+      { db, kv: testEnv.SESSIONS, eventsQueue: exactQueue.queue },
+      actor,
+      "event.ingest",
+      { events: [exact] },
+    )) as IngestBody;
+    expect(exactOut).toEqual({
+      accepted: 1,
+      invalid: 0,
+      invalid_samples: [],
+    });
+    expect(exactQueue.send).toHaveBeenCalledTimes(1);
+
+    const over = eventOfSize(MAX_QUEUE_MESSAGE_BYTES + 1);
+    expect(messageBytes({ events: [over] })).toBe(
+      MAX_QUEUE_MESSAGE_BYTES + 1,
+    );
+
+    const overQueue = mockQueue();
+    const overOut = (await dispatchAction(
+      { db, kv: testEnv.SESSIONS, eventsQueue: overQueue.queue },
+      actor,
+      "event.ingest",
+      { events: [over] },
+    )) as IngestBody;
+    expect(overOut).toEqual({
+      accepted: 0,
+      invalid: 1,
+      invalid_samples: [{ index: 0, reason: "message_too_large" }],
+    });
+    expect(overQueue.send).not.toHaveBeenCalled();
+  });
 });
 
 describe("link.qjFail", () => {

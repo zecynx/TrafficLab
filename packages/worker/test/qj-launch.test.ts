@@ -3,6 +3,8 @@ import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSession } from "../src/auth/session";
+import { qjFail as qjFailAction } from "../src/actions/experiment-link";
+import type { ActionContext } from "../src/actions/types";
 import { createDb } from "../src/db/client";
 import {
   auditLogs,
@@ -161,6 +163,27 @@ function launch(cookie: string, experimentId: string): Promise<Response> {
   return postJson("/api/actions/link.qjLaunch", { experiment_id: experimentId }, { cookie });
 }
 
+/** Admin action context for driving a second action inside the launch window. */
+async function adminContext(): Promise<ActionContext> {
+  const [tenant] = await db.select({ id: tenants.id }).from(tenants);
+  const [user] = await db.select({ id: users.id }).from(users);
+  if (tenant === undefined || user === undefined) {
+    throw new Error("register must create a tenant and user");
+  }
+  return {
+    db,
+    kv: testEnv.SESSIONS,
+    eventsQueue: {} as Queue,
+    actor: {
+      type: "user",
+      userId: user.id,
+      tenantId: tenant.id,
+      role: "tenant_admin",
+      authMethod: "session",
+    },
+  };
+}
+
 interface QjStubOptions {
   queriesBody?: unknown;
   /** Sequenced queries-import responses; falls back to `queriesBody`. */
@@ -170,6 +193,8 @@ interface QjStubOptions {
   resultsBodyByVariant?: Record<string, unknown>;
   /** Runs during project discovery, after the launch's active-row guard. */
   onProjects?: () => Promise<void> | void;
+  /** Runs when a round is started, after the launch wrote its round id. */
+  onStart?: () => Promise<void> | void;
 }
 
 /**
@@ -245,6 +270,7 @@ function stubQj(options: QjStubOptions = {}) {
 
       const start = url.pathname.match(/^\/api\/rounds\/([^/]+)\/start$/);
       if (method === "POST" && start !== null) {
+        await options.onStart?.();
         return jsonResponse({ round: { id: start[1], status: "rating" } });
       }
 
@@ -611,6 +637,51 @@ describe("link.qjLaunch", () => {
     const res = await launch(cookie, experimentId);
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "launch_in_progress" });
+  });
+
+  it("does not let a launch overwrite an operator force-fail with rating", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+    await makeQjLink(cookie, "qj_live_secret");
+    await configureQj(cookie, experimentId);
+    await setStatus(experimentId, "running");
+
+    // The operator force-fails the in-flight control row after the launch has
+    // written its round id but before the rating write-back lands. The rating
+    // predicate must leave the terminal failed row untouched.
+    let forced = false;
+    stubQj({
+      onStart: async () => {
+        if (forced) return;
+        forced = true;
+        await expect(
+          qjFailAction.handler(await adminContext(), {
+            experiment_id: experimentId,
+          }),
+        ).resolves.toEqual({ failed: 1 });
+        const [row] = await db
+          .select()
+          .from(qjRounds)
+          .where(eq(qjRounds.experimentId, experimentId));
+        expect(row?.status).toBe("failed");
+      },
+    });
+
+    const res = await launch(cookie, experimentId);
+    expect(res.status).toBe(200);
+
+    const rows = await db
+      .select()
+      .from(qjRounds)
+      .where(eq(qjRounds.experimentId, experimentId));
+    const byKey = new Map(rows.map((row) => [row.variantKey, row]));
+    expect(byKey.get("control")).toMatchObject({
+      status: "failed",
+      error: "operator_force_fail",
+      qjRoundId: "round-control",
+    });
+    // The remaining variant still launches normally.
+    expect(byKey.get("treatment")?.status).toBe("rating");
   });
 
   it("rejects launches for experiments that are not running or paused", async () => {

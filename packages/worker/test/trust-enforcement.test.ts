@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import {
   apiTokens,
@@ -65,6 +66,28 @@ async function makeLayer(cookie: string): Promise<string> {
   const res = await postJson("/api/actions/layer.create", { name: "trust" }, { cookie });
   expect(res.status).toBe(200);
   return ((await res.json()) as { id: string }).id;
+}
+
+/** A logged-in tenant_admin for a tenant that registration cannot create twice. */
+async function secondTenantCookie(): Promise<string> {
+  const tenantId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: tenantId, name: "Tenant B" });
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    email: `tenant-b-${userId}@example.com`,
+    name: "B",
+    passwordHash: "unused",
+    status: "active",
+  });
+  await db.insert(memberships).values({
+    id: crypto.randomUUID(),
+    userId,
+    tenantId,
+    role: "tenant_admin",
+  });
+  const session = await createSession(testEnv.SESSIONS, { userId, tenantId });
+  return `${SESSION_COOKIE}=${session}`;
 }
 
 /** Create an experiment and move it to running so `experiment.conclude` is legal. */
@@ -311,6 +334,33 @@ describe("trust metadata in the action catalog", () => {
       (await catalog(cookie)).map((entry) => [entry.name, entry]),
     );
     expect(overridden.get("experiment.conclude")).toMatchObject({
+      trustDefault: "confirm",
+      requiresHuman: false,
+    });
+  });
+
+  it("keeps overrides scoped to the tenant that set them", async () => {
+    const cookieA = await register();
+    const cookieB = await secondTenantCookie();
+
+    expect((await setTrust(cookieB, "experiment.conclude", "auto")).status).toBe(
+      200,
+    );
+
+    const tenantA = new Map(
+      (await catalog(cookieA)).map((entry) => [entry.name, entry]),
+    );
+    const tenantB = new Map(
+      (await catalog(cookieB)).map((entry) => [entry.name, entry]),
+    );
+
+    // Tenant B opted out of the confirm gate, but tenant A never did: its
+    // requiresHuman stays true even though a B override exists for the action.
+    expect(tenantA.get("experiment.conclude")).toMatchObject({
+      trustDefault: "confirm",
+      requiresHuman: true,
+    });
+    expect(tenantB.get("experiment.conclude")).toMatchObject({
       trustDefault: "confirm",
       requiresHuman: false,
     });

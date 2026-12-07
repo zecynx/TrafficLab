@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
 import { qjRounds, type QjRoundStatus } from "../db/schema";
 import { QjClientError, qjClient, type QjRound } from "./qj-client";
@@ -247,7 +247,10 @@ async function launchVariant(
     await input.db
       .update(qjRounds)
       .set({ status: "rating", error: null })
-      .where(eq(qjRounds.id, rowId));
+      // Only advance a row that is still ours to advance. If an operator forced
+      // the round failed while this launch was in flight, the terminal state
+      // wins instead of being resurrected as rating.
+      .where(and(eq(qjRounds.id, rowId), eq(qjRounds.status, "creating")));
 
     return { variant_key: variant.key, round_id: roundId, status: "rating" };
   } catch (error) {
