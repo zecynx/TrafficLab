@@ -41,3 +41,42 @@ crons = ["37 3 * * *", "13,43 * * * *", "23,53 * * * *"]
 binding = "ASSETS"
 directory = "../web/dist"
 not_found_handling = "single-page-application"
+
+# ---------------------------------------------------------------------------
+# Demo instance (public showcase). Deploy with `wrangler deploy --env demo`
+# (local: `wrangler dev --env demo`). Named environments do NOT inherit
+# bindings or triggers, so everything is redeclared here with placeholder ids
+# to replace when provisioning. DEMO_MODE lives only in this environment: a
+# default self-hosted deploy has no demo guard, no seeded accounts, and no
+# daily reseed. The daily reseed trigger is declared with the other demo
+# schedule wiring.
+# ---------------------------------------------------------------------------
+[env.demo]
+name = "trafficlab-demo"
+
+[env.demo.vars]
+DEMO_MODE = "true"
+
+[[env.demo.d1_databases]]
+binding = "DB"
+database_name = "trafficlab-demo"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "drizzle"
+
+[[env.demo.kv_namespaces]]
+binding = "SESSIONS"
+id = "00000000000000000000000000000000"
+
+[[env.demo.queues.producers]]
+binding = "EVENTS_QUEUE"
+queue = "event-ingest"
+
+[[env.demo.queues.consumers]]
+queue = "event-ingest"
+max_batch_size = 10
+max_retries = 3
+
+[env.demo.assets]
+binding = "ASSETS"
+directory = "../web/dist"
+not_found_handling = "single-page-application"

@@ -2,8 +2,7 @@ import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ActionError, dispatchAction } from "../actions";
 import { createDb } from "../db/client";
-import { requireAuth, type AppEnv } from "../middleware/auth";
-import { tenantScope } from "../middleware/tenant";
+import type { AppEnv } from "../middleware/auth";
 
 /** `instanceof` can fail across duplicate bundles; fall back to the name. */
 function isActionError(err: unknown): err is ActionError {
@@ -15,7 +14,9 @@ function isActionError(err: unknown): err is ActionError {
 
 export const actionRoutes = new Hono<AppEnv>();
 
-actionRoutes.post("/:name", requireAuth, tenantScope, async (c) => {
+// Auth + tenant scoping + the demo guard are mounted on this route by
+// src/index.ts, so every command passes through them before dispatch.
+actionRoutes.post("/:name", async (c) => {
   const actor = c.get("actor");
   if (actor === undefined) return c.json({ error: "unauthorized" }, 401);
 

@@ -6,3 +6,8 @@
 # (base64 of 32 bytes, e.g. `openssl rand -base64 32`, is also accepted.)
 # When unset, credential writes fail closed with 503 encryption_not_configured.
 CREDENTIAL_KEY=
+
+# Demo mode is opt-in and set only through the wrangler `[env.demo]`
+# environment (DEMO_MODE = "true" in packages/worker/wrangler.toml), never in
+# this file: a normal local/self-hosted run must stay demo-free. Use
+# `wrangler dev --env demo` (with `.dev.vars.demo`) to exercise it locally.

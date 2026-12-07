@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { sanitizeError } from "./errors";
 import type { Env } from "./env";
-import type { AppEnv } from "./middleware/auth";
+import { requireAuth, type AppEnv } from "./middleware/auth";
+import { demoGuard } from "./middleware/demo-guard";
+import { tenantScope } from "./middleware/tenant";
 import { authRoutes, setupRoutes } from "./routes/auth";
 import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
@@ -31,6 +33,9 @@ app.get("/api/health", (c) => c.json({ ok: true }));
 
 app.route("/api/setup", setupRoutes);
 app.route("/api/auth", authRoutes);
+// Command layer: authenticate, scope to the tenant, then let the demo guard
+// inspect the targeted action name before dispatch.
+app.use("/api/actions/:name", requireAuth, tenantScope, demoGuard);
 app.route("/api/actions", actionRoutes);
 app.route("/api/actions-catalog", catalogRoutes);
 app.route("/api/audit-logs", auditRoutes);
