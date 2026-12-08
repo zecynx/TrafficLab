@@ -37,6 +37,7 @@ export const DEMO_GUARDED_ACTIONS: ReadonlySet<string> = new Set([
   "member.invite",
   "member.resetPassword",
   "member.update",
+  "account.changePassword",
   "trust.set",
   "event.setWebhook",
   "link.create",

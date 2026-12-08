@@ -8,6 +8,7 @@ export * from "./registry";
 export * from "./dispatch";
 
 import { registerAction } from "./registry";
+import { changePassword } from "./account";
 import {
   disableMember,
   inviteMember,
@@ -110,6 +111,8 @@ registerAction(listMembers);
 registerAction(resetMemberPassword);
 registerAction(disableMember);
 registerAction(updateMember);
+
+registerAction(changePassword);
 
 registerAction(reportRefresh);
 registerAction(reportGet);

@@ -142,8 +142,8 @@ describe("action catalog coverage", () => {
     expect(symmetricDifference(publishedTools, expectedTools)).toEqual([]);
     expect(publishedTools).toEqual(expectedTools);
 
-    // token.* are the only session-only actions, so they are the only tools
-    // an MCP client must never see.
+    // Credential management (token.*) and self-service password change are
+    // session-only, so they are the tools an MCP client must never see.
     const sessionOnly = catalog
       .filter((entry) => entry.sessionOnly)
       .map((entry) => entry.name);
@@ -151,6 +151,7 @@ describe("action catalog coverage", () => {
       "token.create",
       "token.list",
       "token.revoke",
+      "account.changePassword",
     ]);
   });
 

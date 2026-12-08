@@ -38,7 +38,8 @@ export interface ActionDef<I = unknown, O = unknown> {
   trustDefault: "auto" | "confirm";
   audit: {
     entity: string;
-    entityId?: (out: O) => string | null;
+    /** Entity id derived from the output, or from the actor for self actions. */
+    entityId?: (out: O, actor: Actor) => string | null;
     /**
      * `detail` (default) records the redacted input; `summary` records no
      * input at all (detail written as null).

@@ -7,6 +7,7 @@ import type {
 } from "vue-router";
 import { useI18n } from "vue-i18n";
 import AppLayout from "./layouts/AppLayout.vue";
+import AccountPage from "./pages/AccountPage.vue";
 import ExperimentDetailPage from "./pages/ExperimentDetailPage.vue";
 import ExperimentsPage from "./pages/ExperimentsPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
@@ -107,6 +108,11 @@ export const routes: RouteRecordRaw[] = [
         path: "trust",
         name: "trust",
         component: TrustPage,
+      },
+      {
+        path: "settings/account",
+        name: "settings-account",
+        component: AccountPage,
       },
       {
         path: "admin/members",

@@ -60,6 +60,11 @@ const themeLabel = computed(() =>
 );
 
 const loggingOut = ref(false);
+const userMenu = ref<HTMLDetailsElement | null>(null);
+
+function closeUserMenu(): void {
+  if (userMenu.value !== null) userMenu.value.open = false;
+}
 
 /**
  * Role filtering is a UX affordance only; the API enforces authorization.
@@ -109,7 +114,11 @@ async function onLogout(): Promise<void> {
       <div class="app-topbar__spacer" />
       <ThemeToggle :label="themeLabel" />
 
-      <details v-if="auth.isAuthenticated && auth.user" class="app-user">
+      <details
+        v-if="auth.isAuthenticated && auth.user"
+        ref="userMenu"
+        class="app-user"
+      >
         <summary class="app-user__summary" :aria-label="t('layout.userMenu')">
           <span class="app-user__avatar" aria-hidden="true">
             {{ userInitial }}
@@ -125,6 +134,13 @@ async function onLogout(): Promise<void> {
             </span>
           </div>
           <UiBadge v-if="auth.role" variant="accent">{{ roleLabel }}</UiBadge>
+          <RouterLink
+            class="app-user__account"
+            to="/settings/account"
+            @click="closeUserMenu"
+          >
+            {{ t("layout.accountSettings") }}
+          </RouterLink>
           <UiButton
             variant="ghost"
             size="sm"
@@ -312,6 +328,18 @@ async function onLogout(): Promise<void> {
 .app-user__tenant {
   color: var(--fg-subtle);
   font-size: 12px;
+}
+
+.app-user__account {
+  padding: var(--space-1) 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.app-user__account:hover {
+  color: var(--fg);
+  text-decoration: none;
 }
 
 .app-body {

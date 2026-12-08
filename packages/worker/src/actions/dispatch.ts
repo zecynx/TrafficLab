@@ -88,7 +88,9 @@ export async function dispatchAction(
       userId: actor.userId,
       action: name,
       entity: def.audit.entity,
-      entityId: def.audit.entityId ? def.audit.entityId(output) : null,
+      entityId: def.audit.entityId
+        ? def.audit.entityId(output, actor)
+        : null,
       detail,
     });
   } catch (error) {
