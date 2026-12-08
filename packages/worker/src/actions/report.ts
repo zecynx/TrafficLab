@@ -250,7 +250,7 @@ const REPORT_EXPORT_CSV_COLUMNS = [
 type CsvValue = string | number | boolean | null;
 
 /** Spreadsheet formula triggers that must never start an exported text cell. */
-const CSV_FORMULA_PREFIX = /^[=+\-@]/;
+const CSV_FORMULA_PREFIX = /^\s*[=+\-@]/;
 const CSV_NEEDS_QUOTING = /[",\r\n]/;
 
 /**

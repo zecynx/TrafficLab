@@ -191,6 +191,8 @@ interface QjStubOptions {
   roundStatusByVariant?: Record<string, number>;
   resultsStatusByVariant?: Record<string, number>;
   resultsBodyByVariant?: Record<string, unknown>;
+  /** Start-request status per variant; a set value makes that start fail. */
+  startStatusByVariant?: Record<string, number>;
   /** Runs during project discovery, after the launch's active-row guard. */
   onProjects?: () => Promise<void> | void;
   /** Runs when a round is started, after the launch wrote its round id. */
@@ -271,6 +273,11 @@ function stubQj(options: QjStubOptions = {}) {
       const start = url.pathname.match(/^\/api\/rounds\/([^/]+)\/start$/);
       if (method === "POST" && start !== null) {
         await options.onStart?.();
+        const variant = start[1]!.replace(/^round-/, "");
+        const status = options.startStatusByVariant?.[variant];
+        if (status !== undefined) {
+          return jsonResponse({ error: "start failed" }, status);
+        }
         return jsonResponse({ round: { id: start[1], status: "rating" } });
       }
 
@@ -681,6 +688,65 @@ describe("link.qjLaunch", () => {
       qjRoundId: "round-control",
     });
     // The remaining variant still launches normally.
+    expect(byKey.get("treatment")?.status).toBe("rating");
+  });
+
+  it("does not let a failed launch overwrite an operator force-fail", async () => {
+    const cookie = await register();
+    const experimentId = await makeExperiment(cookie);
+    await makeQjLink(cookie, "qj_live_secret");
+    await configureQj(cookie, experimentId);
+    await setStatus(experimentId, "running");
+
+    // The operator force-fails the in-flight control row while it is still
+    // creating; the subsequent start request fails, so the catch path runs.
+    // That write-back must not replace the operator's terminal error.
+    let forced = false;
+    stubQj({
+      startStatusByVariant: { control: 500 },
+      onStart: async () => {
+        if (forced) return;
+        forced = true;
+        await expect(
+          qjFailAction.handler(await adminContext(), {
+            experiment_id: experimentId,
+          }),
+        ).resolves.toEqual({ failed: 1 });
+        const [row] = await db
+          .select()
+          .from(qjRounds)
+          .where(eq(qjRounds.experimentId, experimentId));
+        expect(row).toMatchObject({
+          status: "failed",
+          error: "operator_force_fail",
+        });
+      },
+    });
+
+    const res = await launch(cookie, experimentId);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      batch: 1,
+      rounds: [
+        {
+          variant_key: "control",
+          round_id: "round-control",
+          status: "failed",
+        },
+        { variant_key: "treatment", round_id: "round-treatment", status: "rating" },
+      ],
+    });
+
+    const rows = await db
+      .select()
+      .from(qjRounds)
+      .where(eq(qjRounds.experimentId, experimentId));
+    const byKey = new Map(rows.map((row) => [row.variantKey, row]));
+    expect(byKey.get("control")).toMatchObject({
+      status: "failed",
+      error: "operator_force_fail",
+      qjRoundId: "round-control",
+    });
     expect(byKey.get("treatment")?.status).toBe("rating");
   });
 

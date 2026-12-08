@@ -39,6 +39,7 @@ export const DEMO_GUARDED_ACTIONS: ReadonlySet<string> = new Set([
   "experiment.delete",
   "layer.delete",
   "link.delete",
+  "metric.delete",
   "token.create",
   "token.revoke",
   "member.disable",

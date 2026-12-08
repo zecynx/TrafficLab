@@ -257,7 +257,10 @@ async function launchVariant(
     await input.db
       .update(qjRounds)
       .set({ status: "failed", error: summarizeError(error) })
-      .where(eq(qjRounds.id, rowId));
+      // A failed launch only updates a row that is still ours: an operator
+      // force-fail (or any other terminal write) made while the request was in
+      // flight keeps its error instead of being replaced by this summary.
+      .where(and(eq(qjRounds.id, rowId), eq(qjRounds.status, "creating")));
 
     return { variant_key: variant.key, round_id: roundId, status: "failed" };
   }

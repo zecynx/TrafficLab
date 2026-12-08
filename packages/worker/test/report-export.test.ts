@@ -464,6 +464,32 @@ describe("report.export", () => {
     expect(row).not.toContain("'-0.05");
   });
 
+  it("neutralises formula triggers behind leading whitespace", () => {
+    const names = [" =SUM(A1)", "\t=SUM(A1)", "\t@cmd", " -1"];
+    const csv = renderReportCsv(
+      payload({
+        variants: [
+          variant({
+            metrics: names.map((name, index) =>
+              metricValue({ metric_id: `metric-${index}`, name }),
+            ),
+          }),
+        ],
+      }),
+    );
+
+    const lines = csvLines(csv);
+    const dataLines = lines.slice(1).filter((line) => !line.startsWith("#"));
+    expect(dataLines).toHaveLength(names.length);
+
+    names.forEach((name, index) => {
+      const cells = parseRow(dataLines[index]!);
+      // The apostrophe goes before the original value, so the leading
+      // whitespace and the formula trigger both survive.
+      expect(cells[4], JSON.stringify(name)).toBe(`'${name}`);
+    });
+  });
+
   it("is open to every authenticated role and records a summary audit row", async () => {
     const scenario = await seedBase();
     const metricId = await seedMetric(scenario.tenantId);
