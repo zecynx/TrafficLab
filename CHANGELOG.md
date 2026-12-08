@@ -33,7 +33,7 @@ M8「QJ 账号 / 数据 / API / 发布对齐」：把 QueryJudge 已验证的账
   超限返回 `413 export_too_large`，成功写 `tenant.export` 审计。
 - **分桶配置包**：新增 `assignment.export`（任意已认证角色，`trustDefault: auto`），
   返回 `trafficlab.bucketing-config/v1` JSON，含 salt、running 实验区间、变体、
-  算法常量与 100 条冻结测试向量；Playground / Layers 页可直接下载。
+  算法常量与 100 条冻结测试向量；Playground 页可直接下载。
 - **入口与 demo**：匿名 `/` 改为公开 landing（产品定位、三种接入方式、demo / 登录入口）；
   登录后 `/` 跳转到复用 `ops.summary` 的仪表盘 `/overview`，侧边栏去掉重复入口。
   新增公开 `GET /v1/demo/status` 与 token 保护的 `POST /v1/demo/reset`，新 demo 实例

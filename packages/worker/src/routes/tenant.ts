@@ -6,6 +6,8 @@ import { buildTar } from "../export/tar";
 import {
   buildTenantExport,
   exportLimits,
+  TenantExportTooLargeError,
+  type TenantExport,
 } from "../export/tenant-export";
 import { requireAuth, requireRole, type AppEnv } from "../middleware/auth";
 
@@ -39,7 +41,16 @@ tenantRoutes.get(
     }
 
     const db = createDb(c.env);
-    const { files, counts } = await buildTenantExport(db, actor.tenantId);
+    let built: TenantExport;
+    try {
+      built = await buildTenantExport(db, actor.tenantId);
+    } catch (error) {
+      if (error instanceof TenantExportTooLargeError) {
+        return c.json({ error: "export_too_large" }, 413);
+      }
+      throw error;
+    }
+    const { files, counts } = built;
     const tar = buildTar(files);
 
     // The cap is measured on the uncompressed tar so a compressible-but-huge

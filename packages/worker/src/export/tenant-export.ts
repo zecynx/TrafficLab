@@ -30,6 +30,18 @@ import {
  */
 export const exportLimits = { maxBytes: 20 * 1024 * 1024 };
 
+/**
+ * Raised as soon as the accumulated JSONL exceeds the cap. The route maps it
+ * to `413 export_too_large`, matching the final tar-size check while aborting
+ * before the remaining entities and the tar copy are materialized.
+ */
+export class TenantExportTooLargeError extends Error {
+  constructor() {
+    super("export_too_large");
+    this.name = "TenantExportTooLargeError";
+  }
+}
+
 /** D1 caps bound parameters per statement; stay well under it. */
 const ID_CHUNK_SIZE = 90;
 
@@ -138,10 +150,19 @@ export async function buildTenantExport(
 ): Promise<TenantExport> {
   const files: TenantExportFile[] = [];
   const counts: Record<string, number> = {};
+  const encoder = new TextEncoder();
+  // Tar headers plus block padding are a few hundred bytes per file; counting
+  // one 512-byte header per entity keeps the early check conservative.
+  let totalBytes = 0;
 
   function add(entity: string, rows: Array<Record<string, unknown>>): void {
+    const content = renderJsonl(rows);
+    totalBytes += encoder.encode(content).byteLength + 512;
+    if (totalBytes > exportLimits.maxBytes) {
+      throw new TenantExportTooLargeError();
+    }
     counts[entity] = rows.length;
-    files.push({ name: `jsonl/${entity}.jsonl`, content: renderJsonl(rows) });
+    files.push({ name: `jsonl/${entity}.jsonl`, content });
   }
 
   const [tenant] = await db
@@ -338,10 +359,12 @@ export async function buildTenantExport(
       "after the archive is built, so it is not included in these counts.",
   };
 
-  files.unshift({
-    name: "manifest.json",
-    content: JSON.stringify(manifest, null, 2),
-  });
+  const manifestContent = JSON.stringify(manifest, null, 2);
+  totalBytes += encoder.encode(manifestContent).byteLength + 512;
+  if (totalBytes > exportLimits.maxBytes) {
+    throw new TenantExportTooLargeError();
+  }
+  files.unshift({ name: "manifest.json", content: manifestContent });
 
   return { files, counts };
 }

@@ -426,7 +426,7 @@ curl -sS https://trafficlab.example.com/v1/actions/assignment.export \
 - `test_vectors`：冻结的 100 条跨语言测试向量，可直接拿来自测自建分流器；
 - `generated_at`：本次导出的 ISO 时间戳（内容随配置实时生成，不是静态文件）。
 
-配置包**不含任何凭证**，因此 demo 账号也可以下载；Playground 与 Layers 页提供「下载配置包」入口。区间或 `salt` 变化后需要重新导出，包内没有版本轮询能力。
+配置包**不含任何凭证**，因此 demo 账号也可以下载；Playground 页提供「下载配置包」入口。区间或 `salt` 变化后需要重新导出，包内没有版本轮询能力。
 
 ```bash
 curl -sS https://trafficlab.example.com/v1/actions/assignment.assign \

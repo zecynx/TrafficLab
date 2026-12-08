@@ -58,7 +58,9 @@ const SDK_URL =
 
 const { t, te } = useI18n();
 const auth = useAuthStore();
-const canExport = computed(() => auth.role === "tenant_admin");
+const canExport = computed(
+  () => auth.role === "tenant_admin" && !auth.isDemoAccount,
+);
 
 const exporting = ref(false);
 const exportError = ref<string | null>(null);

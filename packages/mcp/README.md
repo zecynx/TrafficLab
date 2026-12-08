@@ -13,7 +13,7 @@ It exposes the TrafficLab command layer as MCP tools. Tools are **generated at s
 
 ## Quick start
 
-1. In TrafficLab, open **Settings → API tokens** (`/admin/tokens`) and create a token. The plaintext (`tl_` + 64 hex characters) is shown **once**; copy it now.
+1. In TrafficLab, open **Settings → API tokens** (`/settings/tokens`) and create a token. The plaintext (`tl_` + 64 hex characters) is shown **once**; copy it now.
 2. Add the server to your MCP client with the two required environment variables (see below).
 3. Ask your agent something like: *"List my layers and experiments, then assign unit `user-42` in the checkout layer."*
 
@@ -214,7 +214,7 @@ The stdio connection stays alive, and later calls are unaffected.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `401 unauthorized` | Token is invalid, revoked, or its user was disabled. | Create a new token in `/admin/tokens` and update the client env. |
+| `401 unauthorized` | Token is invalid, revoked, or its user was disabled. | Create a new token in `/settings/tokens` and update the client env. |
 | `403 forbidden` | The token's account lacks the required role. | Use an account with the right role, or ask an administrator for access. |
 | `403 trust_requires_human` | The action's trust mode is `confirm` for this tenant, so an API token may not run it. | Run the action as a logged-in human in the TrafficLab UI, or have an administrator set that action to `auto` (Trust policy page / `trust.set`) if automation is intended. |
 | `400 invalid_params` (with `issues`) | Arguments do not match the tool's input schema. | Compare the call with the tool schema; `issues` points at the offending field. |
@@ -235,7 +235,7 @@ Because step 2 is driven entirely by the catalog, a new action needs no change i
 
 - The token is read from the environment only. It is never written to disk, included in URLs, or logged.
 - Use a dedicated account per agent and grant the minimum role/membership it needs.
-- Revoke a leaked token immediately in `/admin/tokens`; revocation takes effect on the next request.
+- Revoke a leaked token immediately in `/settings/tokens`; revocation takes effect on the next request.
 - The server does not add a second permission model: every authorization decision remains the Worker's.
 
 ## Publishing
