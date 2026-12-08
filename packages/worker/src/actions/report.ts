@@ -254,10 +254,11 @@ const CSV_FORMULA_PREFIX = /^\s*[=+\-@]/;
 const CSV_NEEDS_QUOTING = /[",\r\n]/;
 
 /**
- * Render one CSV cell. Text cells beginning with a formula trigger are prefixed
- * with `'` so an exported metric/variant name cannot execute as a spreadsheet
- * formula. Numbers are emitted verbatim (including a leading `-`): they are
- * numeric data, not formulas, and must stay identical to the JSON payload.
+ * Render one CSV cell. Text cells beginning with a formula trigger (optionally
+ * after leading whitespace) are prefixed with `'` so an exported metric/variant
+ * name cannot execute as a spreadsheet formula. Numbers are emitted verbatim
+ * (including a leading `-`): they are numeric data, not formulas, and must stay
+ * identical to the JSON payload.
  * RFC 4180 quoting is applied only when the value needs it.
  */
 function csvCell(value: CsvValue): string {

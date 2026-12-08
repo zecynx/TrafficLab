@@ -1218,7 +1218,7 @@ node scripts/check-release-versions.mjs v0.2.0       # tag 与发布包版本校
 - QueryJudge 编排 v1 自动使用 QJ 的第一个项目与最多两个 enabled LLM config，TrafficLab 内没有项目 / LLM config 选择器。
 - QJ 轮次完结依赖 QJ 实例真实可用的 LLM provider：LLM 任务失败时轮次会停在 `rating`，TrafficLab 不会替你判定完结；可在 QJ 侧用 `annotate/fallback` 降级为人工双评后完结（见 [spike A](docs/spikes/2026-12-06-spike-a-queryjudge-driveability.md)）。
 - QueryJudge 没有 delete-round API；TrafficLab 对失败轮次只标记 `failed`、不删除远端数据。每次重新发起都会产生新 batch，旧批次留在 QJ，报告只展示最新 batch。
-- `link.qjFail` 只应在没有 `link.qjLaunch` 在途时使用：它会把在途的 `creating` / `rating` 行一并判为失败（这是预期语义）。本轮已关闭相反方向的竞态——在途 launch 的 `rating` 写回不会再复活 `operator_force_fail`；但 launch 的失败 `catch` 分支仍可能覆盖该错误归因（见下方 backlog）。
+- `link.qjFail` 只应在没有 `link.qjLaunch` 在途时使用：它会把在途的 `creating` / `rating` 行一并判为失败（这是预期语义）。反向竞态也已关闭——在途 launch 的 `rating` 与失败 `catch` 写回都只更新仍处于 `creating` 的行，不会复活或改写 `operator_force_fail`。
 - `report.get` 的 QJ 对比 v1 只展示 NDCG@10；更丰富的 k 值与逐类别指标已在追踪行完整保存，但尚未在报告中展示。`qj` / `sb` 区块实时计算，不进入报告快照。
 - 实验联动 CSVs 没有读取接口：再次启用并保存 QJ 配置时必须重新填写查询集与全部变体结果。
 - 每个租户可以有多个 QJ 连接，但实验自动绑定最早创建的一个，v1 没有连接选择器；已绑定实验不会自动改绑。被实验绑定引用的 QJ 连接不能删除（`409 link_in_use`）。
@@ -1233,12 +1233,10 @@ node scripts/check-release-versions.mjs v0.2.0       # tag 与发布包版本校
 - 运营概览的 `events_today.accepted` 是近似曝光量（当前 UTC 日所有 rollup 的 `numerator + denominator` 求和），不是唯一原始事件数；`alerts.active` 读最新报告快照，受快照刷新节奏影响。
 - `report.export` 的 CSV 不含 `qj` / `sb` 区块（需要时导出 JSON），且固定 LF 换行、无 UTF-8 BOM；Excel 中文请用导入而非双击打开。
 
-**M8 未关闭的 backlog**
+**M8 收尾后仍开放的限制**
 
-- **demo 守卫清单仍缺 `metric.delete`**：演示账号在每日 03:17 UTC 重置前可以删除**自己新建且未挂载、无 rollup** 的指标。种子里的 3 个指标都已挂在实验上并带 rollup，`metric.delete` 会以 `409 metric_in_use` 拒绝，不会影响演示场景；是否把 `metric.delete` 纳入守卫待评估。
-- **`link.qjLaunch` 失败分支无条件写回**：`catch` 块仍会直接用本次错误摘要把追踪行置为 `failed`，可能覆盖操作者 `link.qjFail` 写入的 `operator_force_fail` 归因（状态仍是 `failed`，只是错误来源被替换）。彻底修复需把该写回也谓词化。
 - **托管 MCP 仍无 SSE / GET / OAuth / 服务端会话状态**：当前是 POST-only JSON-RPC 子集；需要流式传输或 OAuth 的客户端请使用 stdio，或等待后续里程碑。
-- **CSV 注入防护的边界**：只识别单元格首字符；以空格 / tab 等前导空白再接 `=`、`+`、`-`、`@` 的文本未额外加固。指标名包含换行时会生成 RFC 4180 多行字段（合法 CSV，但不是每行一条记录）。
+- **CSV 字段含换行**：指标名包含换行时会生成 RFC 4180 多行字段（合法 CSV，但不是每行一条记录）；公式前缀防护已覆盖前导空格与 tab。
 
 ## 与 QueryJudge / CaseLoop 的三姐妹关系
 

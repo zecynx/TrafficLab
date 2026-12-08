@@ -242,6 +242,7 @@ describe("demoGuard over the hosted MCP transport", () => {
       ["experiment_delete", { id: "missing" }],
       ["layer_delete", { id: "missing" }],
       ["link_delete", { id: "missing" }],
+      ["metric_delete", { id: "missing" }],
       ["member_disable", { id: "missing" }],
       ["member_invite", { email: "x@example.com", name: "X", role: "viewer" }],
       ["member_resetPassword", { id: "missing" }],
