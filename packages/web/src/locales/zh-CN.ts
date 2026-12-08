@@ -46,6 +46,7 @@ export default {
     overview: {
       title: "运营概览",
       description: "汇总当前工作区的实验状态、当日事件量与最近结论。",
+      exportAll: "导出全部数据",
       kpis: {
         experiments: "实验总数",
         layers: "分层总数",
@@ -757,6 +758,8 @@ export default {
     trust_requires_human:
       "该动作当前需要人工确认，API Token 调用已被拒绝（trust_requires_human）。",
     demo_guarded: "演示实例不允许此操作",
+    export_too_large:
+      "导出内容超过 20MB 上限，无法生成 tar.gz，请联系管理员清理历史数据后重试。",
     unknown: "发生未知错误。",
   },
 };

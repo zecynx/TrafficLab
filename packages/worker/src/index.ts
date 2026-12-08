@@ -9,6 +9,7 @@ import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
 import { eventRoutes } from "./routes/events";
+import { tenantRoutes } from "./routes/tenant";
 import { mcpRoutes } from "./mcp/http";
 import { handleScheduledCleanup } from "./cron/cleanup";
 import { handleDemoReset } from "./cron/demo-reset";
@@ -44,6 +45,7 @@ export function createApiApp(): Hono<AppEnv> {
   api.route("/actions-catalog", catalogRoutes);
   api.route("/audit-logs", auditRoutes);
   api.route("/events", eventRoutes);
+  api.route("/tenant", tenantRoutes);
   api.route("/mcp", mcpRoutes);
 
   return api;

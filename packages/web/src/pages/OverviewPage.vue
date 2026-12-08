@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { api } from "../api/client";
+import { api, ApiError, apiUrl } from "../api/client";
 import { apiErrorMessage } from "../api/error-message";
+import { useAuthStore } from "../stores/auth";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiCard from "../ui/UiCard.vue";
@@ -53,6 +54,11 @@ const STATUSES: readonly ExperimentStatus[] = [
 ];
 
 const { t, te } = useI18n();
+const auth = useAuthStore();
+const canExport = computed(() => auth.role === "tenant_admin");
+
+const exporting = ref(false);
+const exportError = ref<string | null>(null);
 
 const numberFormatter = new Intl.NumberFormat("zh-CN");
 
@@ -89,6 +95,47 @@ async function loadSummary(): Promise<void> {
 }
 
 onMounted(loadSummary);
+
+/**
+ * Download the tenant-wide tar.gz. The worker streams `application/gzip`; a
+ * non-2xx response is still a JSON error envelope, so decode it into the same
+ * `ApiError` the JSON client produces and reuse its message table.
+ */
+async function exportTenant(): Promise<void> {
+  if (exporting.value) return;
+  exporting.value = true;
+  exportError.value = null;
+  try {
+    const response = await fetch(apiUrl("/v1/tenant/export"), {
+      credentials: "same-origin",
+    });
+    if (!response.ok) {
+      let code = `http_${response.status}`;
+      try {
+        const body = (await response.json()) as { error?: unknown };
+        if (typeof body.error === "string") code = body.error;
+      } catch {
+        // Non-JSON error body keeps the HTTP status fallback code.
+      }
+      throw new ApiError(response.status, code);
+    }
+
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "trafficlab-export.tar.gz";
+    anchor.rel = "noopener";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    // Give the browser a tick to start the download before dropping the blob.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch (cause) {
+    exportError.value = messageFor(cause);
+  } finally {
+    exporting.value = false;
+  }
+}
 
 function statusLabel(status: ExperimentStatus): string {
   return t(`page.layers.status.${status}`);
@@ -167,7 +214,20 @@ const conclusionColumns = computed<UiTableColumn<RecentConclusion>[]>(() => [
           {{ t("page.overview.description") }}
         </p>
       </div>
+      <UiButton
+        v-if="canExport"
+        variant="secondary"
+        size="sm"
+        :loading="exporting"
+        @click="exportTenant"
+      >
+        {{ t("page.overview.exportAll") }}
+      </UiButton>
     </header>
+
+    <p v-if="exportError" class="overview-export-error" role="alert">
+      {{ exportError }}
+    </p>
 
     <template v-if="loadError">
       <p class="overview-error" role="alert">{{ loadError }}</p>
@@ -314,6 +374,16 @@ const conclusionColumns = computed<UiTableColumn<RecentConclusion>[]>(() => [
 .overview-description {
   margin: var(--space-1) 0 0;
   color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.overview-export-error {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--danger);
   font-size: 13px;
 }
 
