@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "./client";
+import { ApiError, api, apiUrl } from "./client";
 
 function mockFetch(status: number, body?: unknown): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn(async () => {
@@ -58,5 +58,18 @@ describe("api client", () => {
     mockFetch(200, { ok: true });
 
     await expect(api("/api/auth/login", { method: "POST" })).resolves.toEqual({ ok: true });
+  });
+
+  it("rewrites frozen /api paths to /v1", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    await api("/api/health");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/v1/health");
+    fetchMock.mockRestore();
+  });
+
+  it("leaves an explicit /v1 path unchanged", () => {
+    expect(apiUrl("/v1/health")).toBe("/v1/health");
   });
 });

@@ -35,6 +35,22 @@ function envelopeOf(body: unknown): { error?: string; issues?: unknown } {
   };
 }
 
+/**
+ * Versioned API prefix. `/api` stays as a frozen alias on the worker, but the
+ * web client sends everything to the formal `/v1` surface.
+ */
+export const API_PREFIX = "/v1";
+
+/**
+ * Normalize a legacy `/api...` path to the versioned prefix. Anything that is
+ * not the frozen alias (already `/v1/...`, absolute URLs, relative paths) is
+ * returned untouched.
+ */
+export function apiUrl(path: string): string {
+  if (path === "/api") return API_PREFIX;
+  return path.startsWith("/api/") ? `${API_PREFIX}${path.slice(4)}` : path;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (!headers.has("Accept")) headers.set("Accept", "application/json");
@@ -42,7 +58,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     credentials: "same-origin",
     ...init,
     headers,
