@@ -6,6 +6,7 @@ import {
   type ResolvableExperiment,
   type ResolvableVariant,
 } from "../bucketing/resolve";
+import { BUCKETING_VECTORS_V1 } from "../bucketing/vectors";
 import {
   configVersions,
   experiments,
@@ -54,6 +55,20 @@ export interface AssignmentConfigOutput {
   experiments: AssignmentConfigExperiment[];
 }
 
+export interface AssignmentExportOutput {
+  format: "trafficlab.bucketing-config/v1";
+  generated_at: string;
+  layer: { id: string; name: string; salt: string };
+  algorithm: {
+    hash: "sha256";
+    separator: ":";
+    bucket_count: 10000;
+    spec_version: "v1";
+  };
+  experiments: AssignmentConfigExperiment[];
+  test_vectors: typeof BUCKETING_VECTORS_V1;
+}
+
 export interface Assignment {
   unit_id: string;
   bucket: number;
@@ -80,7 +95,7 @@ type AssignmentConfigInput = z.infer<typeof assignmentConfigInputSchema>;
 type AssignmentAssignInput = z.infer<typeof assignmentAssignInputSchema>;
 
 interface RunningLayerConfig {
-  layer: { id: string; salt: string };
+  layer: { id: string; name: string; salt: string };
   /** Only `running` experiments participate in resolution. */
   experiments: ResolvableExperiment[];
   variantsByExperiment: Map<string, ResolvableVariant[]>;
@@ -98,7 +113,7 @@ async function loadRunningLayerConfig(
   layerId: string,
 ): Promise<RunningLayerConfig> {
   const [layer] = await ctx.db
-    .select({ id: layers.id, salt: layers.salt })
+    .select({ id: layers.id, name: layers.name, salt: layers.salt })
     .from(layers)
     .where(
       and(eq(layers.id, layerId), eq(layers.tenantId, ctx.actor.tenantId)),
@@ -188,6 +203,22 @@ async function loadRunningLayerConfig(
   };
 }
 
+/** Shape the loaded running config for both the SDK config and export bundle. */
+function toConfigExperiments(
+  config: RunningLayerConfig,
+): AssignmentConfigExperiment[] {
+  return config.experiments.map((experiment) => ({
+    id: experiment.id,
+    name: experiment.name,
+    status: experiment.status as ExperimentStatus,
+    rangeStart: experiment.rangeStart,
+    rangeEnd: experiment.rangeEnd,
+    unallocated: experiment.unallocated,
+    configVersion: experiment.configVersion,
+    variants: config.variantsByExperiment.get(experiment.id) ?? [],
+  }));
+}
+
 /**
  * Return the layer's resolution config so an SDK can hash and resolve locally
  * after a single fetch. Only running experiments are visible.
@@ -208,16 +239,48 @@ export const assignmentConfig = defineAction<
 
     return {
       salt: config.layer.salt,
-      experiments: config.experiments.map((experiment) => ({
-        id: experiment.id,
-        name: experiment.name,
-        status: experiment.status as ExperimentStatus,
-        rangeStart: experiment.rangeStart,
-        rangeEnd: experiment.rangeEnd,
-        unallocated: experiment.unallocated,
-        configVersion: experiment.configVersion,
-        variants: config.variantsByExperiment.get(experiment.id) ?? [],
-      })),
+      experiments: toConfigExperiments(config),
+    };
+  },
+});
+
+/**
+ * Download a self-contained bucketing config bundle: the layer identity and
+ * salt, running experiments with variant ranges, the algorithm constants, and
+ * the frozen cross-language test vectors. A team can implement its own splitter
+ * from this one file and validate it against all 100 vectors. Read-only and
+ * credential-free, so every authenticated role may fetch it.
+ */
+export const assignmentExport = defineAction<
+  AssignmentConfigInput,
+  AssignmentExportOutput
+>({
+  name: "assignment.export",
+  description:
+    "Export a layer's bucketing config bundle with algorithm constants and 100 frozen test vectors.",
+  input: assignmentConfigInputSchema,
+  permission: assignmentReadPermission,
+  trustDefault: "auto",
+  audit: { entity: "assignment", mode: "summary" },
+  handler: async (ctx, input) => {
+    const config = await loadRunningLayerConfig(ctx, input.layer_id);
+
+    return {
+      format: "trafficlab.bucketing-config/v1",
+      generated_at: new Date().toISOString(),
+      layer: {
+        id: config.layer.id,
+        name: config.layer.name,
+        salt: config.layer.salt,
+      },
+      algorithm: {
+        hash: "sha256",
+        separator: ":",
+        bucket_count: 10_000,
+        spec_version: "v1",
+      },
+      experiments: toConfigExperiments(config),
+      test_vectors: BUCKETING_VECTORS_V1,
     };
   },
 });

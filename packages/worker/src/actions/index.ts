@@ -30,7 +30,7 @@ import {
   startExperiment,
   updateExperiment,
 } from "./experiment";
-import { assignmentAssign, assignmentConfig } from "./assignment";
+import { assignmentAssign, assignmentConfig, assignmentExport } from "./assignment";
 import {
   createLink,
   deleteLink,
@@ -80,6 +80,7 @@ registerAction(archiveExperiment);
 
 registerAction(assignmentConfig);
 registerAction(assignmentAssign);
+registerAction(assignmentExport);
 
 registerAction(createLink);
 registerAction(listLinks);

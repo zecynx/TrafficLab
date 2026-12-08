@@ -15,6 +15,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Check bucketing vectors are in sync
+        run: node scripts/sync-bucketing-vectors.mjs && git diff --exit-code packages/worker/src/bucketing/vectors.ts
       - run: pnpm -r --workspace-concurrency=1 test
       - run: pnpm --filter worker exec tsc --noEmit
       - run: pnpm --filter @trafficlab/sdk exec tsc --noEmit

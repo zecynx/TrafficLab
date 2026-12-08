@@ -42,6 +42,7 @@ const selectedLayerId = ref("");
 const unitsText = ref("");
 const assignments = ref<Assignment[]>([]);
 const pending = ref(false);
+const downloading = ref(false);
 const formError = ref<string | null>(null);
 
 function messageFor(cause: unknown): string {
@@ -164,6 +165,57 @@ async function runAssignments(): Promise<void> {
   }
 }
 
+/** Save a JSON payload as a file without leaving the page. */
+function downloadJson(content: string, filename: string): void {
+  const url = URL.createObjectURL(
+    new Blob([content], { type: "application/json;charset=utf-8" }),
+  );
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = "noopener";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  // Give the browser a tick to start the download before dropping the blob.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Layer name reduced to a safe filename fragment; keeps non-ASCII names. */
+function layerFileSuffix(): string {
+  const layer = layers.value.find((item) => item.id === selectedLayerId.value);
+  const raw = layer?.name ?? selectedLayerId.value;
+  const safe = raw.replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
+  return safe === "" ? "layer" : safe;
+}
+
+/**
+ * Download the layer's self-contained bucketing config bundle so a team can
+ * implement its own splitter and validate it against the frozen vectors.
+ */
+async function downloadConfig(): Promise<void> {
+  const layerId = selectedLayerId.value;
+  if (layerId === "" || downloading.value) return;
+
+  formError.value = null;
+  downloading.value = true;
+  try {
+    const payload = await api<unknown>("/api/actions/assignment.export", {
+      method: "POST",
+      body: JSON.stringify({ layer_id: layerId }),
+    });
+    downloadJson(
+      JSON.stringify(payload, null, 2),
+      `trafficlab-bucketing-${layerFileSuffix()}.json`,
+    );
+  } catch (cause) {
+    // Navigating to another layer mid-export must not show a stale error.
+    if (selectedLayerId.value === layerId) formError.value = messageFor(cause);
+  } finally {
+    downloading.value = false;
+  }
+}
+
 onMounted(loadLayers);
 </script>
 
@@ -205,6 +257,26 @@ onMounted(loadLayers);
               </option>
             </select>
           </label>
+
+          <UiButton
+            variant="secondary"
+            :loading="downloading"
+            :disabled="
+              layersLoading ||
+              pending ||
+              downloading ||
+              layers.length === 0 ||
+              selectedLayerId === ''
+            "
+            :title="t('page.playground.downloadHint')"
+            @click="downloadConfig"
+          >
+            {{
+              downloading
+                ? t("page.playground.downloadingConfig")
+                : t("page.playground.downloadConfig")
+            }}
+          </UiButton>
 
           <span
             class="playground-count"
