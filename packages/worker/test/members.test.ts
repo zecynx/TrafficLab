@@ -406,6 +406,79 @@ describe("member actions via HTTP bridge", () => {
     expect(disable.status).toBe(404);
     expect(await disable.json()).toEqual({ error: "not_found" });
   });
+
+  it("concurrent mutual disable via member.disable leaves exactly one active admin; the loser gets 409", async () => {
+    const adminCookie = await register();
+    const [self] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "a@example.com"));
+    const [selfMembership] = await db
+      .select({ tenantId: memberships.tenantId })
+      .from(memberships)
+      .where(eq(memberships.userId, self!.id));
+
+    const member = await inviteOne(
+      adminCookie,
+      "mutual-disable@example.com",
+      "experimenter",
+    );
+    expect(
+      (
+        await update(adminCookie, {
+          id: member.id,
+          role: "tenant_admin",
+        })
+      ).status,
+    ).toBe(200);
+
+    const actor = (userId: string): Actor => ({
+      type: "user",
+      userId,
+      tenantId: selfMembership!.tenantId,
+      role: "tenant_admin",
+      authMethod: "session",
+    });
+    const base = {
+      db,
+      kv: testEnv.SESSIONS,
+      eventsQueue: {} as Queue,
+    };
+
+    const results = await Promise.allSettled([
+      dispatchAction(base, actor(self!.id), "member.disable", {
+        id: member.id,
+      }),
+      dispatchAction(base, actor(member.id), "member.disable", {
+        id: self!.id,
+      }),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toBeInstanceOf(ActionError);
+    expect(rejected[0]!.reason).toMatchObject({
+      status: 409,
+      code: "last_admin",
+    });
+
+    const activeAdmins = await db
+      .select({ id: users.id })
+      .from(memberships)
+      .innerJoin(users, eq(memberships.userId, users.id))
+      .where(
+        and(
+          eq(memberships.tenantId, selfMembership!.tenantId),
+          eq(memberships.role, "tenant_admin"),
+          eq(users.status, "active"),
+        ),
+      );
+    expect(activeAdmins).toHaveLength(1);
+  });
 });
 
 describe("member.update", () => {

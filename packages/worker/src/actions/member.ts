@@ -179,6 +179,38 @@ async function findMember(
   return member;
 }
 
+/**
+ * SQL predicate that refuses a write which would leave the tenant without an
+ * active `tenant_admin`. It is embedded in every guarded UPDATE so the check
+ * and the write are one statement: two admins disabling each other
+ * concurrently serialize on D1 and exactly one succeeds.
+ *
+ * True when the target is not an active tenant admin, or when another active
+ * tenant admin exists.
+ */
+function lastAdminGuard(tenantId: string, targetUserId: string) {
+  return sql`(
+    NOT EXISTS (
+      SELECT 1
+      FROM memberships AS target_membership
+      JOIN users AS target_user ON target_user.id = target_membership.user_id
+      WHERE target_membership.tenant_id = ${tenantId}
+        AND target_membership.user_id = ${targetUserId}
+        AND target_membership.role = 'tenant_admin'
+        AND target_user.status = 'active'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM memberships AS other_membership
+      JOIN users AS other_user ON other_user.id = other_membership.user_id
+      WHERE other_membership.tenant_id = ${tenantId}
+        AND other_membership.role = 'tenant_admin'
+        AND other_membership.user_id <> ${targetUserId}
+        AND other_user.status = 'active'
+    )
+  )`;
+}
+
 export const updateMember = defineAction<
   {
     id: string;
@@ -218,36 +250,15 @@ export const updateMember = defineAction<
       throw new ActionError(400, "cannot_disable_self");
     }
 
-    /**
-     * True when the target is not an active tenant admin, or when another
-     * active tenant admin exists. Evaluated inside every guarded UPDATE so the
-     * check and the write are one statement: two admins disabling each other
-     * concurrently serialize on D1 and exactly one succeeds.
-     */
-    const adminGuard = sql`(
-      NOT EXISTS (
-        SELECT 1
-        FROM memberships AS target_membership
-        JOIN users AS target_user ON target_user.id = target_membership.user_id
-        WHERE target_membership.tenant_id = ${ctx.actor.tenantId}
-          AND target_membership.user_id = ${input.id}
-          AND target_membership.role = 'tenant_admin'
-          AND target_user.status = 'active'
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM memberships AS other_membership
-        JOIN users AS other_user ON other_user.id = other_membership.user_id
-        WHERE other_membership.tenant_id = ${ctx.actor.tenantId}
-          AND other_membership.role = 'tenant_admin'
-          AND other_membership.user_id <> ${input.id}
-          AND other_user.status = 'active'
-      )
-    )`;
+    const adminGuard = lastAdminGuard(ctx.actor.tenantId, input.id);
 
-    // Every guard-bearing write goes in one batch: if any statement is refused
-    // the batch wrote nothing, so a rejected name/role/status change cannot
-    // leave a partial update behind.
+    // Role and status live in different tables, so a request that changes both
+    // needs two guarded statements in one D1 batch. The status guard runs
+    // after a role demotion and therefore passes once the target is no longer
+    // an admin; if the role guard refuses, the status guard refuses too
+    // because the target is still the sole active admin. The two statements
+    // therefore commit together or change nothing. The name write stays
+    // outside this batch because it is never part of the last-admin guard.
     const guarded: BatchStatement[] = [];
 
     if (input.role !== undefined && input.role !== member.role) {
@@ -383,13 +394,27 @@ export const disableMember = defineAction({
     // list-by-user), so disabling flips `users.status` and bumps the session
     // version. Both take effect immediately: `requireAuth` re-checks status on
     // every request and rejects any session whose version is now stale.
-    await ctx.db
-      .update(users)
-      .set({
-        status: "disabled",
-        sessionVersion: sql`${users.sessionVersion} + 1`,
-      })
-      .where(eq(users.id, input.id));
+    //
+    // The shared last-admin predicate makes this legacy path as safe as
+    // `member.update`: two admins disabling each other concurrently leave one
+    // active, and the loser gets `409 last_admin`.
+    const results = await ctx.db.batch([
+      ctx.db
+        .update(users)
+        .set({
+          status: "disabled",
+          sessionVersion: sql`${users.sessionVersion} + 1`,
+        })
+        .where(
+          and(
+            eq(users.id, input.id),
+            lastAdminGuard(ctx.actor.tenantId, input.id),
+          ),
+        ),
+    ]);
+    if (results[0]?.meta.changes === 0) {
+      throw new ActionError(409, "last_admin");
+    }
 
     return { ok: true };
   },
