@@ -1,6 +1,6 @@
 {
   "name": "@trafficlab/sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency TrafficLab bucketing SDK for local assignment, event tracking, and config polling.",
   "license": "AGPL-3.0",
   "repository": {

@@ -12,7 +12,7 @@ import { ApiClient, ApiError } from "./client.js";
 import type { McpConfig } from "./config.js";
 
 const SERVER_NAME = "trafficlab";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.2.0";
 
 /**
  * Server-level guidance sent to every MCP client during initialization. Tools
