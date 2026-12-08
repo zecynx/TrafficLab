@@ -105,7 +105,7 @@ MCP server ───┘         （同一动作契约）              │
 
 ## 快速开始
 
-前置：Node.js ≥ 20（Vite 7 实际要求 20.19+，见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。本地开发使用 Miniflare 模拟的 D1 / KV / Queue，不需要联网。
+前置：Node.js ≥ 22.12（见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。本地开发使用 Miniflare 模拟的 D1 / KV / Queue，不需要联网。
 
 ```bash
 # 1. 安装依赖
@@ -144,7 +144,7 @@ pnpm --filter worker dev
 此时打开 <http://localhost:8787> 即可使用构建好的 UI。若要前端热更新，另开一个终端：
 
 ```bash
-pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
+pnpm --filter web dev   # http://localhost:5173，/v1（及冻结别名 /api）代理到 8787
 ```
 
 首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。

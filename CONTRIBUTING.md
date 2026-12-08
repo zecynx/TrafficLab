@@ -18,7 +18,7 @@ pnpm --filter web build          # wrangler 的 ASSETS 目录必须存在
 pnpm --filter worker dev         # http://localhost:8787
 ```
 
-前端热更新另开一个终端：`pnpm --filter web dev`（`http://localhost:5173`，`/api` 代理到 8787）。
+前端热更新另开一个终端：`pnpm --filter web dev`（`http://localhost:5173`，`/v1` 及冻结别名 `/api` 代理到 8787）。
 首次打开会进入 `/setup`，首个注册用户成为该租户的 `tenant_admin`。
 
 姐妹项目连接器与 demo 手动重置使用本地 secret：复制

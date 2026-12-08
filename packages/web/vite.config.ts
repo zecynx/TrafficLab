@@ -31,6 +31,7 @@ export default defineConfig({
   plugins: [vue(), themeBootPlugin()],
   server: {
     proxy: {
+      "/v1": "http://localhost:8787",
       "/api": "http://localhost:8787",
     },
   },
