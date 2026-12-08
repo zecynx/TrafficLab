@@ -12,6 +12,14 @@ import type { Env } from "../env";
 export const DEMO_ADMIN_EMAIL = "demo-admin@trafficlab.dev";
 export const DEMO_EXPERIMENTER_EMAIL = "demo-experimenter@trafficlab.dev";
 
+/**
+ * Daily reseed cadence (03:17 UTC, matching QueryJudge's demo schedule).
+ * Shared by the scheduled dispatcher and `GET /demo/status` so the advertised
+ * cron and the registered trigger can never drift; keep it in sync with
+ * `[env.demo.triggers]` in wrangler.toml.
+ */
+export const DEMO_RESET_CRON = "17 3 * * *";
+
 /** Both loginable demo accounts are guarded alike. */
 export const DEMO_ACCOUNT_EMAILS: ReadonlySet<string> = new Set([
   DEMO_ADMIN_EMAIL,

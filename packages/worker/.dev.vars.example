@@ -11,3 +11,7 @@ CREDENTIAL_KEY=
 # environment (DEMO_MODE = "true" in packages/worker/wrangler.toml), never in
 # this file: a normal local/self-hosted run must stay demo-free. Use
 # `wrangler dev --env demo` (with `.dev.vars.demo`) to exercise it locally.
+#
+# Bearer token for `POST /v1/demo/reset` (manual demo reseed). Only meaningful
+# in the demo environment; generate one with: openssl rand -hex 32
+# DEMO_RESET_TOKEN=

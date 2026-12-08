@@ -8,6 +8,7 @@ import { authRoutes, setupRoutes } from "./routes/auth";
 import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
 import { catalogRoutes } from "./routes/catalog";
+import { demoRoutes } from "./routes/demo";
 import { eventRoutes } from "./routes/events";
 import { tenantRoutes } from "./routes/tenant";
 import { mcpRoutes } from "./mcp/http";
@@ -15,13 +16,13 @@ import { handleScheduledCleanup } from "./cron/cleanup";
 import { handleDemoReset } from "./cron/demo-reset";
 import { handleQjSync } from "./cron/qj-sync";
 import { handleScheduledReportRefresh } from "./cron/report-refresh";
+import { DEMO_RESET_CRON } from "./demo/gate";
 import { handleEventIngestBatch } from "./queues/event-ingest";
 
 /** Keep in sync with [[triggers]] crons in wrangler.toml. */
 const CLEANUP_CRON = "37 3 * * *";
 const REPORT_REFRESH_CRON = "13,43 * * * *";
 const QJ_SYNC_CRON = "23,53 * * * *";
-const DEMO_RESET_CRON = "17 3 * * *";
 
 export { sanitizeError } from "./errors";
 
@@ -46,6 +47,7 @@ export function createApiApp(): Hono<AppEnv> {
   api.route("/audit-logs", auditRoutes);
   api.route("/events", eventRoutes);
   api.route("/tenant", tenantRoutes);
+  api.route("/demo", demoRoutes);
   api.route("/mcp", mcpRoutes);
 
   return api;

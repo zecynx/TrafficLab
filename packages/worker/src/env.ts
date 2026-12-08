@@ -24,6 +24,13 @@ declare global {
        */
       DEMO_MODE?: string;
       /**
+       * Bearer token that authorizes `POST /demo/reset` on a demo deployment.
+       * Set with `wrangler secret put DEMO_RESET_TOKEN --env demo`. When unset,
+       * the manual reseed fails closed with 503; the endpoint is unavailable
+       * entirely outside demo mode.
+       */
+      DEMO_RESET_TOKEN?: string;
+      /**
        * Test-only binding: drizzle migrations injected by vitest.config.ts via
        * `readD1Migrations`, then applied by each test file's `beforeAll`.
        * Never set in production.

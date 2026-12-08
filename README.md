@@ -273,6 +273,9 @@ pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo
 # 可选：要在 demo 保存 QJ / CaseLoop token 时，为 demo 环境单独设置密钥
 pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY --env demo
 
+# 可选：开启 token 保护的手动重置（POST /v1/demo/reset）
+pnpm --filter worker exec wrangler secret put DEMO_RESET_TOKEN --env demo
+
 # 构建前端 → 发布 demo Worker 与静态资源
 pnpm --filter web build
 pnpm --filter worker exec wrangler deploy --env demo
@@ -280,7 +283,15 @@ pnpm --filter worker exec wrangler deploy --env demo
 
 `demo` 环境没有独立 `deploy.sh`；请保持「迁移 → 构建 → 发布」顺序，不要只跑最后一条 `wrangler deploy --env demo`。
 - **triggers 语义**：`triggers` 在 Wrangler 中是**可继承**键——若 `[env.demo]` 完全不声明 `triggers`，demo 会沿用顶层 `[triggers]` 的全部三个 cron。当前 `[env.demo.triggers].crons` 只声明了 `"17 3 * * *"`（demo 重置），该块会**整体替换**顶层列表，所以 demo 实例目前**只跑**这一个定时任务，没有去重清理（`37 3 * * *`）、报告快照刷新（`13,43 * * * *`）与 QJ 轮次同步（`23,53 * * * *`）。需要这些任务时，必须在 `[env.demo.triggers].crons` 中**显式追加**对应表达式（不是删掉该块——删掉会继承全部三个默认 cron）；纯公开演示通常不需要（种子已写快照）。
-- **首次种子**：新部署的 demo 库是空的，第一次演示数据由 03:17 UTC 的 Cron 写入。在首次重置跑完之前 `/setup` 仍会开放（首个访客可能注册成管理员），请在对外开放访问前先让一次重置完成；目前没有独立的一键种子命令。
+- **首次种子 / 手动重置**：新部署的 demo 库是空的，第一次演示数据由 03:17 UTC 的 Cron 写入；在此之前 `/setup` 仍会开放（首个访客可能注册成管理员）。不必等 Cron：配置 `DEMO_RESET_TOKEN` 后可在对外开放前立即播种（重复调用安全，每次都会清空并按种子重建 demo 租户）：
+
+  ```bash
+  curl -X POST https://trafficlab-demo.example.com/v1/demo/reset \
+    -H "Authorization: Bearer $DEMO_RESET_TOKEN"
+  ```
+
+  未设置 `DEMO_RESET_TOKEN` 时该端点返回 `503 demo_reset_not_configured`，token 缺失 / 错误返回 `401 unauthorized`，非 demo 部署一律 `404`（端点完全惰性，不写入任何数据）。
+- **状态探测**：`GET /v1/demo/status` 是公开端点，非 demo 部署返回 `{ "demo": false }`，demo 部署返回 `{ "demo": true, "resetCron": "17 3 * * *" }`（Web 落地页据此显示 demo 提示）。
 - **本地演练**：先应用本地迁移，再用测试用 scheduled 端点手动触发一次重置：
 
   ```bash
