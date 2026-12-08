@@ -535,7 +535,7 @@ const columns = computed<UiTableColumn<Link>[]>(() => {
 .links-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;

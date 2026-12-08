@@ -79,19 +79,19 @@ withDefaults(
 
 .ui-button--lg {
   min-height: 42px;
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-6);
   font-size: 15px;
 }
 
 .ui-button--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--on-accent);
 }
 
 .ui-button--primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
 }
 
 .ui-button--ghost {
@@ -106,14 +106,14 @@ withDefaults(
 }
 
 .ui-button--danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--accent-fg);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
+  color: var(--on-danger);
 }
 
 .ui-button--danger:hover:not(:disabled) {
-  background: var(--danger-hover);
-  border-color: var(--danger-hover);
+  background: var(--danger-fill-hover);
+  border-color: var(--danger-fill-hover);
 }
 
 .ui-button--block {

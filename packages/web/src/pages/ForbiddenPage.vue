@@ -33,7 +33,7 @@ const { t } = useI18n();
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--space-8) var(--space-4);
 }
 
 .forbidden-panel {

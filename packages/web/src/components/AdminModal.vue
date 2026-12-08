@@ -56,13 +56,13 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-5);
+  padding: var(--space-6);
   background: var(--bg-overlay);
 }
 
 .admin-modal__panel {
   width: min(520px, 100%);
-  max-height: calc(100vh - 2 * var(--space-5));
+  max-height: calc(100vh - 2 * var(--space-6));
   overflow-y: auto;
   border-radius: var(--radius);
   box-shadow: var(--shadow);

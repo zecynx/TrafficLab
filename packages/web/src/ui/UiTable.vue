@@ -129,7 +129,7 @@ function rowKeyOf(row: T, index: number): string | number {
 }
 
 .ui-table__state {
-  padding: var(--space-6) var(--space-3);
+  padding: var(--space-8) var(--space-3);
   color: var(--fg-muted);
   text-align: center;
 }

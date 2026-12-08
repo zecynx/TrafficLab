@@ -290,7 +290,7 @@ const conclusionColumns = computed<UiTableColumn<RecentConclusion>[]>(() => [
 .overview-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;
@@ -327,7 +327,7 @@ const conclusionColumns = computed<UiTableColumn<RecentConclusion>[]>(() => [
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-6);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-elevated);
@@ -416,7 +416,7 @@ const conclusionColumns = computed<UiTableColumn<RecentConclusion>[]>(() => [
 
 .overview-state {
   margin: 0;
-  padding: var(--space-6) 0;
+  padding: var(--space-8) 0;
   color: var(--fg-muted);
   font-size: 13px;
   text-align: center;

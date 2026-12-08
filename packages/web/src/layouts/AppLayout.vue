@@ -2,6 +2,8 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
+import { useTheme } from "../ui/theme/vue";
+import ThemeToggle from "../ui/theme/ThemeToggle.vue";
 import { useAuthStore, type UserRole } from "../stores/auth";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
@@ -52,6 +54,10 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const { isDark } = useTheme();
+const themeLabel = computed(() =>
+  isDark.value ? t("theme.toLight") : t("theme.toDark"),
+);
 
 const loggingOut = ref(false);
 
@@ -101,6 +107,7 @@ async function onLogout(): Promise<void> {
     <header class="app-topbar">
       <RouterLink class="app-brand" to="/">{{ t("layout.brand") }}</RouterLink>
       <div class="app-topbar__spacer" />
+      <ThemeToggle :label="themeLabel" />
 
       <details v-if="auth.isAuthenticated && auth.user" class="app-user">
         <summary class="app-user__summary" :aria-label="t('layout.userMenu')">
@@ -178,7 +185,7 @@ async function onLogout(): Promise<void> {
   align-items: center;
   gap: var(--space-4);
   min-height: 56px;
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-6);
   border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
 }
@@ -206,10 +213,10 @@ async function onLogout(): Promise<void> {
 
 .app-demo-banner {
   margin: 0;
-  padding: var(--space-2) var(--space-5);
+  padding: var(--space-2) var(--space-6);
   border-bottom: 1px solid var(--accent-soft);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-on-tint);
   font-size: 12px;
   font-weight: 500;
   text-align: center;
@@ -254,7 +261,7 @@ async function onLogout(): Promise<void> {
   height: 26px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-on-tint);
   font-size: 12px;
   font-weight: 600;
 }
@@ -351,12 +358,12 @@ async function onLogout(): Promise<void> {
 .app-nav__link.router-link-exact-active,
 .app-nav__link.app-nav__link--section-active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-on-tint);
 }
 
 .app-main {
   min-width: 0;
-  padding: var(--space-6) var(--space-5);
+  padding: var(--space-8) var(--space-6);
 }
 
 @media (max-width: 720px) {

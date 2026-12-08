@@ -1,73 +1,6 @@
-/**
- * TrafficLab dark theme tokens.
- *
- * Components may only consume these custom properties — never hard-coded
- * colors — so the whole UI stays themeable from this one file.
- */
-:root {
-  color-scheme: dark;
-
-  /* Surfaces */
-  --bg: #0a0e14;
-  --bg-elevated: #111722;
-  --bg-subtle: #172030;
-  --bg-hover: #1d2838;
-  --bg-overlay: rgba(6, 10, 16, 0.72);
-
-  /* Text */
-  --fg: #e6edf3;
-  --fg-muted: #94a3b8;
-  --fg-subtle: #64748b;
-  --fg-inverse: #0a0e14;
-
-  /* Brand / status */
-  --accent: #5b8cff;
-  --accent-hover: #7aa2ff;
-  --accent-fg: #ffffff;
-  --accent-soft: rgba(91, 140, 255, 0.16);
-  --success: #3fb950;
-  --success-soft: rgba(63, 185, 80, 0.16);
-  --warning: #d29922;
-  --warning-soft: rgba(210, 153, 34, 0.16);
-  --danger: #f05252;
-  --danger-hover: #f46d6d;
-  --danger-soft: rgba(240, 82, 82, 0.16);
-
-  /* Lines and focus */
-  --border: #243044;
-  --border-strong: #36445c;
-  --focus-ring: 0 0 0 3px var(--accent-soft);
-
-  /* Shape and depth */
-  --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 14px;
-  --radius-pill: 999px;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
-
-  /* Typography */
-  --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont,
-    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
-
-  /* Spacing scale */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-
-  --transition: 120ms ease;
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
+/* TrafficLab density overrides. Shared colors, fonts, base typography and
+ * theme tokens come from the local ui/tokens.css. Keeping the 14px body size preserves
+ * TrafficLab's compact dashboard density. */
 html,
 body,
 #app {
@@ -75,41 +8,13 @@ body,
 }
 
 body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 
-a {
-  color: var(--accent);
-  text-decoration: none;
-  transition: color var(--transition);
-}
-
-a:hover {
-  color: var(--accent-hover);
-  text-decoration: underline;
-}
-
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-}
-
-::selection {
-  background: var(--accent-soft);
-  color: var(--fg);
-}
-
-:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+.auth-theme-toggle {
+  position: fixed;
+  top: var(--space-4);
+  right: var(--space-4);
+  z-index: 20;
 }

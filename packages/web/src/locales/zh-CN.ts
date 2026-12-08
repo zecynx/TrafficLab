@@ -6,6 +6,10 @@
  * Components must never hard-code Chinese copy; pages add their own keys here.
  */
 export default {
+  theme: {
+    toLight: "切换到浅色模式",
+    toDark: "切换到深色模式",
+  },
   layout: {
     brand: "TrafficLab",
     menu: "主菜单",
@@ -549,7 +553,7 @@ export default {
       name: "姓名",
       namePlaceholder: "请输入姓名",
       email: "邮箱",
-      emailPlaceholder: "you@example.com",
+      emailPlaceholder: "you{'@'}example.com",
       password: "密码",
       passwordPlaceholder: "设置登录密码",
       submit: "创建管理员账号",
@@ -561,7 +565,7 @@ export default {
       title: "登录 TrafficLab",
       description: "使用工作区账号继续。",
       email: "邮箱",
-      emailPlaceholder: "you@example.com",
+      emailPlaceholder: "you{'@'}example.com",
       password: "密码",
       passwordPlaceholder: "请输入密码",
       submit: "登录",

@@ -38,24 +38,24 @@ withDefaults(
 .ui-badge--accent {
   background: var(--accent-soft);
   border-color: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-on-tint);
 }
 
 .ui-badge--success {
   background: var(--success-soft);
   border-color: var(--success-soft);
-  color: var(--success);
+  color: var(--success-on-tint);
 }
 
 .ui-badge--warning {
   background: var(--warning-soft);
   border-color: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-on-tint);
 }
 
 .ui-badge--danger {
   background: var(--danger-soft);
   border-color: var(--danger-soft);
-  color: var(--danger);
+  color: var(--danger-on-tint);
 }
 </style>

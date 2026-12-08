@@ -793,7 +793,7 @@ onMounted(loadLayers);
 .layers-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;
@@ -869,7 +869,7 @@ onMounted(loadLayers);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-6);
 }
 
 .layer-meta {

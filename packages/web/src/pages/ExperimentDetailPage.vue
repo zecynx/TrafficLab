@@ -2824,7 +2824,7 @@ async function submitDelete(): Promise<void> {
 .detail-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;
@@ -3030,7 +3030,7 @@ async function submitDelete(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin-top: var(--space-5);
+  margin-top: var(--space-6);
   padding: var(--space-4);
   border: 1px solid var(--border);
   border-left-width: 3px;
@@ -3222,7 +3222,7 @@ async function submitDelete(): Promise<void> {
 }
 
 .link-section + .link-section {
-  margin-top: var(--space-5);
+  margin-top: var(--space-6);
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);
 }

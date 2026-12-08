@@ -1,0 +1,163 @@
+/* Design tokens aligned with QueryJudge's visual language.
+ * Light is the default; html.dark overrides. Product-specific legacy names
+ * live in compat.css. */
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --bg: #FAFAF7;
+  --surface: #FFFFFF;
+  --surface-raised: #F4F4EF;
+  --surface-hover: #EDEDE7;
+  --overlay: rgba(26, 29, 33, 0.32);
+  --line: #E3E4DE;
+  --line-strong: #C9CCC5;
+
+  /* text */
+  --text: #1A1D21;
+  --text-muted: #4F5763;
+  --text-faint: #636C79;
+
+  /* accent */
+  --accent: #0267FE;
+  --accent-strong: #0252CC;
+  --accent-on-tint: #0252CC;
+  --accent-fill: #0267FE;
+  --accent-fill-hover: #0252CC;
+  --accent-fill-active: #013E9E;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(2, 103, 254, 0.08);
+  --focus: #0267FE;
+
+  /* status */
+  --success: #15803D;
+  --success-on-tint: #166534;
+  --success-soft: rgba(21, 128, 61, 0.10);
+  --warning: #B45309;
+  --warning-on-tint: #92400E;
+  --warning-soft: rgba(180, 83, 9, 0.10);
+  --danger: #BE123C;
+  --danger-on-tint: #BE123C;
+  --danger-soft: rgba(190, 18, 60, 0.10);
+  --info: #64748B;
+  --info-on-tint: #475569;
+  --info-soft: rgba(100, 116, 139, 0.10);
+
+  --danger-fill: #BE123C;
+  --danger-fill-hover: #A30F33;
+  --danger-fill-active: #8A0C2B;
+  --on-danger: #FFFFFF;
+  --warning-fill: #B45309;
+  --warning-fill-hover: #92400E;
+  --warning-fill-active: #78350F;
+  --on-warning: #FFFFFF;
+  --success-fill: #15803D;
+  --success-fill-hover: #166534;
+  --success-fill-active: #14532D;
+  --on-success: #FFFFFF;
+  --info-fill: #64748B;
+  --on-info: #FFFFFF;
+
+  /* grade: evaluation-domain extension; optional for other products */
+  --grade-0: #6B7280;
+  --grade-1: #C2410C;
+  --grade-2: #A16207;
+  --grade-3: #15803D;
+  --on-grade: #FFFFFF;
+
+  /* type */
+  --font-sans: "Inter", system-ui, -apple-system, "PingFang SC", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* space: 4px scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* radius: QJ sharp family; pills stay for badges/avatars */
+  --radius-sm: 0px;
+  --radius: 0px;
+  --radius-lg: 0px;
+  --radius-pill: 999px;
+
+  /* elevation: available; QJ does not use */
+  --shadow-sm: 0 1px 2px rgba(26, 29, 33, 0.06);
+  --shadow: 0 12px 32px rgba(26, 29, 33, 0.10);
+
+  /* motion / focus */
+  --motion: 140ms cubic-bezier(0.2, 0, 0, 1);
+  --transition: var(--motion);
+  --focus-ring: 0 0 0 3px var(--accent-soft);
+
+  /* QJ legacy aliases */
+  --paper: var(--bg);
+  --ink: var(--text);
+  --ink-soft: var(--text-muted);
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --bg: #09090b;
+  --surface: #111113;
+  --surface-raised: #18181b;
+  --surface-hover: #1f1f23;
+  --overlay: rgba(9, 9, 11, 0.72);
+  --line: #27272a;
+  --line-strong: #3f3f46;
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-faint: #71717a;
+
+  --accent: #68A8FD;
+  --accent-strong: #4593F2;
+  --accent-on-tint: #68A8FD;
+  --accent-fill: #2E6BE0;
+  --accent-fill-hover: #3370E6;
+  --accent-fill-active: #2A63D4;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(104, 168, 253, 0.12);
+  --focus: #68A8FD;
+
+  --success: #4ade80;
+  --success-on-tint: #4ade80;
+  --success-soft: rgba(74, 222, 128, 0.14);
+  --warning: #fbbf24;
+  --warning-on-tint: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #fb7185;
+  --danger-on-tint: #fb7185;
+  --danger-soft: rgba(251, 113, 133, 0.14);
+  --info: #a1a1aa;
+  --info-on-tint: #a1a1aa;
+  --info-soft: rgba(161, 161, 170, 0.14);
+
+  --danger-fill: #FB7185;
+  --danger-fill-hover: #FC8A9B;
+  --danger-fill-active: #F85D75;
+  --on-danger: #09090B;
+  --warning-fill: #FBBF24;
+  --warning-fill-hover: #FCD34D;
+  --warning-fill-active: #F59E0B;
+  --on-warning: #09090B;
+  --success-fill: #4ade80;
+  --success-fill-hover: #6ee7a0;
+  --success-fill-active: #22c55e;
+  --on-success: #09090B;
+  --info-fill: #a1a1aa;
+  --on-info: #09090B;
+
+  --grade-0: #71717a;
+  --grade-1: #fb923c;
+  --grade-2: #facc15;
+  --grade-3: #4ade80;
+  --on-grade: #09090B;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}

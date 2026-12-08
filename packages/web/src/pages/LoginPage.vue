@@ -2,6 +2,8 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
+import { useTheme } from "../ui/theme/vue";
+import ThemeToggle from "../ui/theme/ThemeToggle.vue";
 import { ApiError } from "../api/client";
 import { useAuthStore } from "../stores/auth";
 import UiButton from "../ui/UiButton.vue";
@@ -13,6 +15,10 @@ const { t, te } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const { isDark } = useTheme();
+const themeLabel = computed(() =>
+  isDark.value ? t("theme.toLight") : t("theme.toDark"),
+);
 
 const email = ref("");
 const password = ref("");
@@ -50,6 +56,7 @@ async function onSubmit(): Promise<void> {
 
 <template>
   <main class="auth-page">
+    <ThemeToggle class="auth-theme-toggle" :label="themeLabel" />
     <div class="auth-panel">
       <RouterLink class="auth-brand" to="/">{{ t("layout.brand") }}</RouterLink>
       <UiCard
@@ -93,7 +100,7 @@ async function onSubmit(): Promise<void> {
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--space-8) var(--space-4);
 }
 
 .auth-panel {

@@ -49,7 +49,7 @@ withDefaults(
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-6);
   border-bottom: 1px solid var(--border);
 }
 
@@ -86,7 +86,7 @@ withDefaults(
 }
 
 .ui-card__body--md {
-  padding: var(--space-5);
+  padding: var(--space-6);
 }
 
 .ui-card__footer {
@@ -94,7 +94,7 @@ withDefaults(
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-3) var(--space-6);
   border-top: 1px solid var(--border);
 }
 </style>

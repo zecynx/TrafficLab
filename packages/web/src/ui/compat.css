@@ -1,0 +1,23 @@
+/* TrafficLab legacy variable names -> local canonical tokens.
+ * Same-name tokens (--bg, --accent, --radius, --space-*, ...) are already
+ * defined by tokens.css and must not be redeclared here. */
+:root {
+  --bg-elevated: var(--surface);
+  --bg-subtle: var(--surface-raised);
+  --bg-hover: var(--surface-hover);
+  --bg-overlay: var(--overlay);
+
+  --fg: var(--text);
+  --fg-muted: var(--text-muted);
+  --fg-subtle: var(--text-faint);
+  --fg-inverse: var(--on-accent);
+
+  --accent-hover: var(--accent-strong);
+  --accent-fg: var(--on-accent);
+  --danger-hover: var(--danger-fill-hover);
+
+  --border: var(--line);
+  --border-strong: var(--line-strong);
+
+  --transition: var(--motion);
+}

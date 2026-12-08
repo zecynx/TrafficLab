@@ -89,12 +89,13 @@ describe("credential encryption", () => {
   });
 
   it("rejects malformed key material without echoing it", async () => {
-    await expect(encryptCredential("not-a-key", "token")).rejects.toThrow(
-      /CREDENTIAL_KEY/,
-    );
-    await expect(encryptCredential("not-a-key", "token")).rejects.not.toThrow(
-      "not-a-key",
-    );
+    try {
+      await encryptCredential("not-a-key", "token");
+      expect.unreachable("encrypt should have thrown");
+    } catch (error) {
+      expect((error as Error).message).toMatch(/CREDENTIAL_KEY/);
+      expect((error as Error).message).not.toContain("not-a-key");
+    }
   });
 });
 
