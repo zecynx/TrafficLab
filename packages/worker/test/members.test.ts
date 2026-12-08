@@ -1,7 +1,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  ActionError,
+  dispatchAction,
+  type Actor,
+} from "../src/actions";
 import { createDb } from "../src/db/client";
 import {
   auditLogs,
@@ -62,6 +67,54 @@ function invite(
   body: { email: string; name: string; role: "experimenter" | "viewer" },
 ): Promise<Response> {
   return postJson("/api/actions/member.invite", body, { cookie });
+}
+
+function update(
+  cookie: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  return postJson("/api/actions/member.update", body, { cookie });
+}
+
+async function inviteOne(
+  cookie: string,
+  email: string,
+  role: "experimenter" | "viewer",
+  name = email,
+): Promise<{ id: string; initialPassword: string }> {
+  const res = await invite(cookie, { email, name, role });
+  expect(res.status).toBe(200);
+  return (await res.json()) as { id: string; initialPassword: string };
+}
+
+async function listMembers(cookie: string): Promise<
+  Array<{
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    createdAt: string;
+  }>
+> {
+  const res = await postJson("/api/actions/member.list", {}, { cookie });
+  expect(res.status).toBe(200);
+  return (await res.json()) as Array<{
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    createdAt: string;
+  }>;
+}
+
+async function sessionVersionOf(userId: string): Promise<number> {
+  const [row] = await db
+    .select({ sessionVersion: users.sessionVersion })
+    .from(users)
+    .where(eq(users.id, userId));
+  return row!.sessionVersion;
 }
 
 beforeAll(async () => {
@@ -352,5 +405,299 @@ describe("member actions via HTTP bridge", () => {
     );
     expect(disable.status).toBe(404);
     expect(await disable.json()).toEqual({ error: "not_found" });
+  });
+});
+
+describe("member.update", () => {
+  it("renames a member and member.list reflects the new name", async () => {
+    const cookie = await register();
+    const member = await inviteOne(
+      cookie,
+      "rename@example.com",
+      "viewer",
+      "Before",
+    );
+
+    const res = await update(cookie, { id: member.id, name: "After" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      id: member.id,
+      email: "rename@example.com",
+      name: "After",
+      role: "viewer",
+      status: "active",
+    });
+
+    const list = await listMembers(cookie);
+    expect(list.find((m) => m.id === member.id)?.name).toBe("After");
+  });
+
+  it("promotes viewer → experimenter and the live session sees the new role", async () => {
+    const cookie = await register();
+    const member = await inviteOne(cookie, "promote@example.com", "viewer");
+    const memberCookie = await login(
+      "promote@example.com",
+      member.initialPassword,
+    );
+
+    const before = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { cookie: memberCookie },
+    });
+    expect(await before.json()).toMatchObject({ role: "viewer" });
+
+    const res = await update(cookie, {
+      id: member.id,
+      role: "experimenter",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ role: "experimenter" });
+
+    // The role is resolved from the membership row on every request, so the
+    // existing session gains the permission without re-login.
+    const me = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { cookie: memberCookie },
+    });
+    expect(await me.json()).toMatchObject({ role: "experimenter" });
+
+    const layer = await postJson(
+      "/api/actions/layer.create",
+      { name: "Promoted layer" },
+      { cookie: memberCookie },
+    );
+    expect(layer.status).toBe(200);
+  });
+
+  it("promotes experimenter → tenant_admin", async () => {
+    const cookie = await register();
+    const member = await inviteOne(
+      cookie,
+      "new-admin@example.com",
+      "experimenter",
+    );
+
+    const res = await update(cookie, {
+      id: member.id,
+      role: "tenant_admin",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ role: "tenant_admin" });
+
+    const list = await listMembers(cookie);
+    expect(list.find((m) => m.id === member.id)?.role).toBe("tenant_admin");
+  });
+
+  it("disables then re-enables without resetting session_version", async () => {
+    const cookie = await register();
+    const member = await inviteOne(cookie, "toggle@example.com", "viewer");
+    const before = await sessionVersionOf(member.id);
+
+    const disabled = await update(cookie, {
+      id: member.id,
+      status: "disabled",
+    });
+    expect(disabled.status).toBe(200);
+    expect(await disabled.json()).toMatchObject({ status: "disabled" });
+    expect(await sessionVersionOf(member.id)).toBe(before + 1);
+
+    const enabled = await update(cookie, { id: member.id, status: "active" });
+    expect(enabled.status).toBe(200);
+    expect(await enabled.json()).toMatchObject({ status: "active" });
+    // Re-enabling must not touch the counter: a disable→enable cycle still
+    // keeps every pre-disable session revoked.
+    expect(await sessionVersionOf(member.id)).toBe(before + 1);
+
+    const list = await listMembers(cookie);
+    expect(list.find((m) => m.id === member.id)?.status).toBe("active");
+  });
+
+  it("always rejects self-disable with 400, even with another admin", async () => {
+    const cookie = await register();
+    const [self] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "a@example.com"));
+
+    // Add a second admin so the last-admin guard alone would allow the call;
+    // the self-disable rule must still win with 400.
+    const other = await inviteOne(
+      cookie,
+      "other-admin@example.com",
+      "experimenter",
+    );
+    const promoted = await update(cookie, {
+      id: other.id,
+      role: "tenant_admin",
+    });
+    expect(promoted.status).toBe(200);
+
+    const res = await update(cookie, { id: self!.id, status: "disabled" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "cannot_disable_self" });
+  });
+
+  it("rejects demoting the last active admin and leaves no partial update", async () => {
+    const cookie = await register();
+    const [self] = await db
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(eq(users.email, "a@example.com"));
+    expect(self).toBeDefined();
+
+    const res = await update(cookie, {
+      id: self!.id,
+      name: "Should not persist",
+      role: "viewer",
+      status: "active",
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "last_admin" });
+
+    // No write from the rejected request leaked through (name included).
+    const list = await listMembers(cookie);
+    const row = list.find((m) => m.id === self!.id);
+    expect(row?.name).toBe(self!.name);
+    expect(row?.role).toBe("tenant_admin");
+    expect(row?.status).toBe("active");
+  });
+
+  it("demotes another admin while the actor remains an active admin", async () => {
+    const cookie = await register();
+    const member = await inviteOne(
+      cookie,
+      "demote-me@example.com",
+      "experimenter",
+    );
+    expect(
+      (await update(cookie, { id: member.id, role: "tenant_admin" })).status,
+    ).toBe(200);
+
+    const demoted = await update(cookie, {
+      id: member.id,
+      role: "viewer",
+    });
+    expect(demoted.status).toBe(200);
+    expect(await demoted.json()).toMatchObject({
+      role: "viewer",
+      status: "active",
+    });
+  });
+
+  it("concurrent mutual disable leaves exactly one active admin; the loser gets 409", async () => {
+    const adminCookie = await register();
+    const [self] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "a@example.com"));
+    const [selfMembership] = await db
+      .select({ tenantId: memberships.tenantId })
+      .from(memberships)
+      .where(eq(memberships.userId, self!.id));
+
+    const member = await inviteOne(
+      adminCookie,
+      "mutual@example.com",
+      "experimenter",
+    );
+    expect(
+      (
+        await update(adminCookie, {
+          id: member.id,
+          role: "tenant_admin",
+        })
+      ).status,
+    ).toBe(200);
+
+    // Resolve both actors up front and dispatch the two writes concurrently:
+    // this exercises the guard's atomicity directly, without the HTTP auth
+    // layer turning the already-disabled loser into a 401 before it can race.
+    const actor = (userId: string): Actor => ({
+      type: "user",
+      userId,
+      tenantId: selfMembership!.tenantId,
+      role: "tenant_admin",
+      authMethod: "session",
+    });
+    const base = {
+      db,
+      kv: testEnv.SESSIONS,
+      eventsQueue: {} as Queue,
+    };
+
+    const results = await Promise.allSettled([
+      dispatchAction(base, actor(self!.id), "member.update", {
+        id: member.id,
+        status: "disabled",
+      }),
+      dispatchAction(base, actor(member.id), "member.update", {
+        id: self!.id,
+        status: "disabled",
+      }),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toBeInstanceOf(ActionError);
+    expect(rejected[0]!.reason).toMatchObject({
+      status: 409,
+      code: "last_admin",
+    });
+
+    const activeAdmins = await db
+      .select({ id: users.id })
+      .from(memberships)
+      .innerJoin(users, eq(memberships.userId, users.id))
+      .where(
+        and(
+          eq(memberships.tenantId, selfMembership!.tenantId),
+          eq(memberships.role, "tenant_admin"),
+          eq(users.status, "active"),
+        ),
+      );
+    expect(activeAdmins).toHaveLength(1);
+  });
+
+  it("non-admin cannot update members → 403 forbidden", async () => {
+    const cookie = await register();
+    const member = await inviteOne(cookie, "viewer-only@example.com", "viewer");
+    const memberCookie = await login(
+      "viewer-only@example.com",
+      member.initialPassword,
+    );
+
+    const res = await update(memberCookie, {
+      id: member.id,
+      name: "Renamed by viewer",
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("update on another tenant's member id → 404 not_found", async () => {
+    const cookie = await register();
+
+    const bUserId = crypto.randomUUID();
+    const bTenantId = crypto.randomUUID();
+    await db.insert(tenants).values({ id: bTenantId, name: "B 的团队" });
+    await db.insert(users).values({
+      id: bUserId,
+      email: "b-update@example.com",
+      name: "B",
+      passwordHash: "unused",
+      status: "active",
+    });
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId: bUserId,
+      tenantId: bTenantId,
+      role: "tenant_admin",
+    });
+
+    const res = await update(cookie, { id: bUserId, name: "Hijack" });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
   });
 });

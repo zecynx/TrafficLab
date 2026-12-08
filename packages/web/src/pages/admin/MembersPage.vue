@@ -9,6 +9,7 @@ import { useAuthStore, type UserRole } from "../../stores/auth";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
+import UiSelect from "../../ui/UiSelect.vue";
 import UiTable from "../../ui/UiTable.vue";
 import type { UiTableColumn } from "../../ui/types";
 import { formatDateTime } from "../../utils/datetime";
@@ -37,7 +38,7 @@ interface SecretState {
   value: string;
 }
 
-type Dialog = "invite" | "reset" | "disable" | null;
+type Dialog = "invite" | "edit" | "reset" | "disable" | null;
 
 const { t, te } = useI18n();
 const auth = useAuthStore();
@@ -55,6 +56,11 @@ const inviteForm = reactive<{
   email: string;
   role: "experimenter" | "viewer";
 }>({ name: "", email: "", role: "viewer" });
+const editForm = reactive<{
+  name: string;
+  role: UserRole;
+  status: "active" | "disabled";
+}>({ name: "", role: "viewer", status: "active" });
 const secret = ref<SecretState | null>(null);
 
 function messageFor(cause: unknown): string {
@@ -94,7 +100,7 @@ const columns = computed<UiTableColumn<Member>[]>(() => [
     key: "actions",
     label: t("common.actions"),
     align: "right",
-    width: "190px",
+    width: "260px",
   },
 ]);
 
@@ -105,6 +111,16 @@ function openInvite(): void {
   inviteForm.role = "viewer";
   formError.value = null;
   dialog.value = "invite";
+}
+
+function openEdit(member: Member): void {
+  if (auth.isDemoAccount) return;
+  selected.value = member;
+  editForm.name = member.name;
+  editForm.role = member.role;
+  editForm.status = member.status;
+  formError.value = null;
+  dialog.value = "edit";
 }
 
 function openReset(member: Member): void {
@@ -150,6 +166,31 @@ async function submitInvite(): Promise<void> {
       label: t("page.members.initialPasswordLabel"),
       value: result.initialPassword,
     };
+    await loadMembers();
+  } catch (cause) {
+    formError.value = messageFor(cause);
+  } finally {
+    pending.value = false;
+  }
+}
+
+async function submitEdit(): Promise<void> {
+  if (pending.value || selected.value === null) return;
+  const member = selected.value;
+  pending.value = true;
+  formError.value = null;
+  try {
+    await api<Member>("/api/actions/member.update", {
+      method: "POST",
+      body: JSON.stringify({
+        id: member.id,
+        name: editForm.name.trim(),
+        role: editForm.role,
+        status: editForm.status,
+      }),
+    });
+    dialog.value = null;
+    selected.value = null;
     await loadMembers();
   } catch (cause) {
     formError.value = messageFor(cause);
@@ -252,6 +293,15 @@ onMounted(loadMembers);
             variant="ghost"
             :disabled="auth.isDemoAccount"
             :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
+            @click="openEdit(row)"
+          >
+            {{ t("page.members.edit") }}
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant="ghost"
+            :disabled="auth.isDemoAccount"
+            :title="auth.isDemoAccount ? t('common.demoGuarded') : undefined"
             @click="openReset(row)"
           >
             {{ t("page.members.reset") }}
@@ -321,6 +371,73 @@ onMounted(loadMembers);
         >
           {{
             pending ? t("page.members.inviting") : t("page.members.inviteSubmit")
+          }}
+        </UiButton>
+      </template>
+    </AdminModal>
+
+    <AdminModal
+      v-if="dialog === 'edit'"
+      :title="t('page.members.editTitle')"
+      :description="t('page.members.editDescription')"
+      :close-label="t('common.close')"
+      @close="closeDialog"
+    >
+      <form id="edit-member-form" class="admin-form" @submit.prevent="submitEdit">
+        <UiInput
+          v-model="editForm.name"
+          :label="t('page.members.name')"
+          :placeholder="t('page.members.namePlaceholder')"
+          autocomplete="name"
+          :disabled="pending"
+          required
+        />
+        <UiSelect
+          v-model="editForm.role"
+          :label="t('page.members.role')"
+          :disabled="pending"
+        >
+          <option value="tenant_admin">
+            {{ t("page.members.roleOptions.tenant_admin") }}
+          </option>
+          <option value="experimenter">
+            {{ t("page.members.roleOptions.experimenter") }}
+          </option>
+          <option value="viewer">
+            {{ t("page.members.roleOptions.viewer") }}
+          </option>
+        </UiSelect>
+        <UiSelect
+          v-model="editForm.status"
+          :label="t('page.members.editStatus')"
+          :disabled="pending"
+        >
+          <option value="active">
+            {{ t("page.members.statusOptions.active") }}
+          </option>
+          <option
+            v-if="selected?.id !== auth.user?.id"
+            value="disabled"
+          >
+            {{ t("page.members.statusOptions.disabled") }}
+          </option>
+        </UiSelect>
+        <p v-if="formError" class="admin-error" role="alert">{{ formError }}</p>
+      </form>
+      <template #footer>
+        <UiButton variant="ghost" :disabled="pending" @click="closeDialog">
+          {{ t("common.cancel") }}
+        </UiButton>
+        <UiButton
+          type="submit"
+          form="edit-member-form"
+          variant="primary"
+          :loading="pending"
+        >
+          {{
+            pending
+              ? t("page.members.editSaving")
+              : t("page.members.editSubmit")
           }}
         </UiButton>
       </template>

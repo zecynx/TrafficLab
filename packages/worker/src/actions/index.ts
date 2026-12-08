@@ -13,6 +13,7 @@ import {
   inviteMember,
   listMembers,
   resetMemberPassword,
+  updateMember,
 } from "./member";
 import { createToken, listTokens, revokeToken } from "./token";
 import { createLayer, deleteLayer, getLayer, listLayers } from "./layer";
@@ -108,6 +109,7 @@ registerAction(inviteMember);
 registerAction(listMembers);
 registerAction(resetMemberPassword);
 registerAction(disableMember);
+registerAction(updateMember);
 
 registerAction(reportRefresh);
 registerAction(reportGet);

@@ -1,8 +1,21 @@
 import { and, eq, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import { generateToken, hashPassword } from "../auth/crypto";
-import { memberships, users } from "../db/schema";
-import { ActionError, defineAction, type Permission } from "./types";
+import {
+  memberships,
+  users,
+  type MembershipRole,
+} from "../db/schema";
+import {
+  ActionError,
+  defineAction,
+  type ActionContext,
+  type Permission,
+} from "./types";
+
+/** A prepared statement that can be composed into an atomic D1 batch. */
+type BatchStatement = BatchItem<"sqlite">;
 
 /** Member management is reserved for tenant admins. */
 const memberManagementPermission: Permission = {
@@ -124,6 +137,175 @@ export const listMembers = defineAction({
       .innerJoin(users, eq(memberships.userId, users.id))
       .where(eq(memberships.tenantId, ctx.actor.tenantId))
       .orderBy(memberships.createdAt);
+  },
+});
+
+const memberColumns = {
+  id: users.id,
+  email: users.email,
+  name: users.name,
+  role: memberships.role,
+  status: users.status,
+  createdAt: users.createdAt,
+};
+
+/** Read one tenant-scoped member row, or undefined when absent. */
+async function findMember(
+  db: ActionContext["db"],
+  tenantId: string,
+  userId: string,
+): Promise<
+  | {
+      id: string;
+      email: string;
+      name: string;
+      role: MembershipRole;
+      status: "active" | "disabled";
+      createdAt: Date;
+    }
+  | undefined
+> {
+  const [member] = await db
+    .select(memberColumns)
+    .from(memberships)
+    .innerJoin(users, eq(memberships.userId, users.id))
+    .where(
+      and(
+        eq(memberships.userId, userId),
+        eq(memberships.tenantId, tenantId),
+      ),
+    )
+    .limit(1);
+  return member;
+}
+
+export const updateMember = defineAction<
+  {
+    id: string;
+    name?: string;
+    role?: MembershipRole;
+    status?: "active" | "disabled";
+  },
+  {
+    id: string;
+    email: string;
+    name: string;
+    role: MembershipRole;
+    status: "active" | "disabled";
+    createdAt: Date;
+  }
+>({
+  name: "member.update",
+  description: "Update a member's name, role or status.",
+  input: z.object({
+    id: z.string(),
+    name: z.string().trim().min(1).optional(),
+    role: z.enum(["tenant_admin", "experimenter", "viewer"]).optional(),
+    status: z.enum(["active", "disabled"]).optional(),
+  }),
+  permission: memberManagementPermission,
+  trustDefault: "confirm",
+  audit: { entity: "user", entityId: (out) => out.id },
+  handler: async (ctx, input) => {
+    const member = await findMember(ctx.db, ctx.actor.tenantId, input.id);
+    if (member === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    // Disabling yourself is always rejected, regardless of how many admins the
+    // tenant has: the guard never depends on the caller's own status.
+    if (input.id === ctx.actor.userId && input.status === "disabled") {
+      throw new ActionError(400, "cannot_disable_self");
+    }
+
+    /**
+     * True when the target is not an active tenant admin, or when another
+     * active tenant admin exists. Evaluated inside every guarded UPDATE so the
+     * check and the write are one statement: two admins disabling each other
+     * concurrently serialize on D1 and exactly one succeeds.
+     */
+    const adminGuard = sql`(
+      NOT EXISTS (
+        SELECT 1
+        FROM memberships AS target_membership
+        JOIN users AS target_user ON target_user.id = target_membership.user_id
+        WHERE target_membership.tenant_id = ${ctx.actor.tenantId}
+          AND target_membership.user_id = ${input.id}
+          AND target_membership.role = 'tenant_admin'
+          AND target_user.status = 'active'
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM memberships AS other_membership
+        JOIN users AS other_user ON other_user.id = other_membership.user_id
+        WHERE other_membership.tenant_id = ${ctx.actor.tenantId}
+          AND other_membership.role = 'tenant_admin'
+          AND other_membership.user_id <> ${input.id}
+          AND other_user.status = 'active'
+      )
+    )`;
+
+    // Every guard-bearing write goes in one batch: if any statement is refused
+    // the batch wrote nothing, so a rejected name/role/status change cannot
+    // leave a partial update behind.
+    const guarded: BatchStatement[] = [];
+
+    if (input.role !== undefined && input.role !== member.role) {
+      guarded.push(
+        ctx.db
+          .update(memberships)
+          .set({ role: input.role })
+          .where(
+            and(
+              eq(memberships.userId, input.id),
+              eq(memberships.tenantId, ctx.actor.tenantId),
+              adminGuard,
+            ),
+          ),
+      );
+    }
+
+    if (input.status !== undefined && input.status !== member.status) {
+      guarded.push(
+        ctx.db
+          .update(users)
+          .set(
+            input.status === "disabled"
+              ? {
+                  status: input.status,
+                  // Disabling revokes live sessions; re-enabling must not
+                  // reset the counter (that would revive them).
+                  sessionVersion: sql`${users.sessionVersion} + 1`,
+                }
+              : { status: input.status },
+          )
+          .where(and(eq(users.id, input.id), adminGuard)),
+      );
+    }
+
+    if (guarded.length > 0) {
+      const results = await ctx.db.batch(
+        guarded as unknown as [BatchStatement, ...BatchStatement[]],
+      );
+      if (results.some((result) => result.meta.changes === 0)) {
+        throw new ActionError(409, "last_admin");
+      }
+    }
+
+    // The name lives on `users` and is never part of the last-admin guard, so
+    // it is written only after the guarded batch committed.
+    if (input.name !== undefined && input.name !== member.name) {
+      await ctx.db
+        .update(users)
+        .set({ name: input.name })
+        .where(eq(users.id, input.id));
+    }
+
+    const updated = await findMember(ctx.db, ctx.actor.tenantId, input.id);
+    if (updated === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+    return updated;
   },
 });
 
