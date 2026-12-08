@@ -12,10 +12,14 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r test
+      - run: pnpm -r --workspace-concurrency=1 test
+      - run: pnpm --filter worker exec tsc --noEmit
+      - run: pnpm --filter @trafficlab/sdk exec tsc --noEmit
+      - run: pnpm --filter @trafficlab/mcp exec tsc --noEmit
+      - run: pnpm --filter worker exec wrangler d1 migrations list trafficlab --local
 
   build-web:
     runs-on: ubuntu-latest
@@ -24,7 +28,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web build
@@ -44,7 +48,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Check deployment secrets

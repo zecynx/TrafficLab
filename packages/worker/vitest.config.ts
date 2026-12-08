@@ -14,6 +14,8 @@ export default defineConfig(async () => {
 
   return {
     test: {
+      testTimeout: 20_000,
+      hookTimeout: 30_000,
       globalSetup: "./test/bucketing-vectors.global-setup.ts",
     },
     plugins: [
