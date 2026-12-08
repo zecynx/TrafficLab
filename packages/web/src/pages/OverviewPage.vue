@@ -53,6 +53,9 @@ const STATUSES: readonly ExperimentStatus[] = [
   "archived",
 ];
 
+const SDK_URL =
+  "https://github.com/zecynx/TrafficLab/blob/main/packages/sdk/README.md";
+
 const { t, te } = useI18n();
 const auth = useAuthStore();
 const canExport = computed(() => auth.role === "tenant_admin");
@@ -239,6 +242,41 @@ const conclusionColumns = computed<UiTableColumn<RecentConclusion>[]>(() => [
     <p v-else-if="loading || summary === null" class="overview-state">
       {{ t("common.loading") }}
     </p>
+
+    <template v-else-if="summary.experiments.total === 0">
+      <UiCard
+        :title="t('page.overview.empty.title')"
+        :description="t('page.overview.empty.description')"
+      >
+        <div class="overview-empty">
+          <p class="overview-empty__body">
+            {{ t("page.overview.empty.body") }}
+          </p>
+          <div class="overview-empty__actions">
+            <RouterLink
+              class="overview-empty__cta overview-empty__cta--primary"
+              to="/layers"
+            >
+              {{ t("page.overview.empty.layers") }}
+            </RouterLink>
+            <RouterLink class="overview-empty__cta" to="/playground">
+              {{ t("page.overview.empty.playground") }}
+            </RouterLink>
+            <a
+              class="overview-empty__cta"
+              :href="SDK_URL"
+              target="_blank"
+              rel="noopener"
+            >
+              {{ t("page.overview.empty.sdk") }}
+            </a>
+          </div>
+          <p class="overview-empty__hint">
+            {{ t("page.overview.empty.hint") }}
+          </p>
+        </div>
+      </UiCard>
+    </template>
 
     <template v-else>
       <div class="overview-kpis">
@@ -429,6 +467,69 @@ const conclusionColumns = computed<UiTableColumn<RecentConclusion>[]>(() => [
   color: var(--fg-subtle);
   font-size: 12px;
   line-height: 1.4;
+}
+
+.overview-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.overview-empty__body {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.overview-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.overview-empty__cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
+}
+
+.overview-empty__cta:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.overview-empty__cta--primary {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.overview-empty__cta--primary:hover {
+  border-color: var(--accent-fill-hover);
+  background: var(--accent-fill-hover);
+  color: var(--on-accent);
+}
+
+.overview-empty__hint {
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .overview-status-grid {

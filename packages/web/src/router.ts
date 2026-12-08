@@ -1,16 +1,15 @@
-import { defineComponent, h } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import type {
   RouteLocationNormalized,
   RouteLocationRaw,
   RouteRecordRaw,
 } from "vue-router";
-import { useI18n } from "vue-i18n";
 import AppLayout from "./layouts/AppLayout.vue";
 import AccountPage from "./pages/AccountPage.vue";
 import ExperimentDetailPage from "./pages/ExperimentDetailPage.vue";
 import ExperimentsPage from "./pages/ExperimentsPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
+import LandingPage from "./pages/LandingPage.vue";
 import LayersPage from "./pages/LayersPage.vue";
 import LinksPage from "./pages/LinksPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
@@ -34,41 +33,24 @@ declare module "vue-router" {
 /** Paths that never require a session. */
 const PUBLIC_PATHS = new Set(["/", "/login", "/setup", "/403"]);
 
-const HomeView = defineComponent({
-  name: "HomeView",
-  setup() {
-    const { t } = useI18n();
-    return () =>
-      h(
-        "section",
-        { style: { maxWidth: "720px", margin: "0 auto" } },
-        [
-          h("h1", { style: { margin: "0 0 8px" } }, t("page.home.title")),
-          h("p", { style: { margin: "0 0 4px" } }, t("page.home.description")),
-          h(
-            "p",
-            { style: { margin: "0", color: "var(--fg-muted)" } },
-            t("page.home.placeholder"),
-          ),
-        ],
-      );
-  },
-});
-
 /**
  * Extend this list in later tasks: setup/login pages and the authenticated
  * app shell add their own route records here.
+ *
+ * The landing record comes first so `/` resolves to it; the AppLayout record
+ * owns `/overview` and the rest of the signed-in shell. Both parent records
+ * share the `/` prefix because the shell has no index child of its own.
  */
 export const routes: RouteRecordRaw[] = [
   {
     path: "/",
+    name: "landing",
+    component: LandingPage,
+  },
+  {
+    path: "/",
     component: AppLayout,
     children: [
-      {
-        path: "",
-        name: "home",
-        component: HomeView,
-      },
       {
         path: "overview",
         name: "overview",

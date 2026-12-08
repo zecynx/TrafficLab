@@ -5,14 +5,23 @@ import { ApiError, api } from "../api/client";
 export type UserRole = "tenant_admin" | "experimenter" | "viewer";
 
 /**
+ * Fixed demo identities. Keep these aligned with the worker's
+ * `demo/gate.ts` and `demo/seed.ts`: the landing page signs visitors in with
+ * exactly these accounts, and the same emails drive the guarded-action UX.
+ */
+export const DEMO_ADMIN_EMAIL = "demo-admin@trafficlab.dev";
+export const DEMO_EXPERIMENTER_EMAIL = "demo-experimenter@trafficlab.dev";
+export const DEMO_PASSWORD = "demo2026";
+
+/**
  * Demo deployments sign visitors in as fixed accounts, and `/api/auth/me`
  * exposes no demo flag (the worker's `DEMO_MODE` is deployment-only). Mirror
  * the worker's `DEMO_ACCOUNT_EMAILS` so the UI can soften guarded actions;
  * the REST/MCP guard stays the enforcement.
  */
 export const DEMO_ACCOUNT_EMAILS: ReadonlySet<string> = new Set([
-  "demo-admin@trafficlab.dev",
-  "demo-experimenter@trafficlab.dev",
+  DEMO_ADMIN_EMAIL,
+  DEMO_EXPERIMENTER_EMAIL,
 ]);
 
 export interface AuthUser {

@@ -19,8 +19,7 @@ export default {
     accountSettings: "账号设置",
     demoBanner: "演示实例 · 每日 03:17 UTC 重置",
     nav: {
-      home: "概览",
-      overview: "运营概览",
+      overview: "概览",
       layers: "分层管理",
       experiments: "实验管理",
       metrics: "指标库",
@@ -38,10 +37,57 @@ export default {
     },
   },
   page: {
-    home: {
-      title: "欢迎使用 TrafficLab",
-      description: "实验管理控制台已就绪。",
-      placeholder: "M2 起将在此展示实验列表。",
+    landing: {
+      eyebrow: "开源 A/B 实验平台",
+      title: "流量怎么分，哪个版本更好",
+      description:
+        "确定性分桶、轻量统计与姐妹项目联动，让搜索/推荐团队在几小时内接上从分流到出结论的完整闭环。",
+      points: {
+        deterministic: "同一份分桶规范，API、SDK 与自建分流器结果一致。",
+        stats: "主指标、SRM、护栏与显著性由同一套统计口径给出。",
+        ecosystem: "实验上下文可透传给 QueryJudge 与 CaseLoop 联动出结论。",
+      },
+      formulaLabel: "确定性分桶",
+      formula:
+        'bucket = uint32(SHA-256(unit_id + ":" + layer_id + ":" + salt)[0..4]) % 10000',
+      formulaNote:
+        "API、SDK 与自建分流器共用同一份 100 条跨语言测试向量，杜绝分桶漂移。",
+      actions: {
+        console: "进入控制台",
+        login: "登录",
+        setup: "初始化工作区",
+        demoAdmin: "以管理员身份体验",
+        demoExperimenter: "以实验负责人身份体验",
+        demoHint: "演示账号可直接查看完整的分层、实验与报告数据，破坏性操作受保护。",
+      },
+      accessTitle: "三种接入方式",
+      accessDescription:
+        "从直接调用 API 到自建分流器，深浅接入共用同一套口径与测试向量。",
+      access: {
+        api: {
+          title: "Assignment API",
+          description:
+            "批量传入 unit_id，直接拿变体与 payload；无状态、无副作用，接入门槛最低。",
+          link: "查看 API 接入",
+        },
+        sdk: {
+          title: "TypeScript SDK",
+          description:
+            "拉取配置后在进程内完成哈希与归属解析，运行时零依赖，并支持事件上报与轮询更新。",
+          link: "查看 SDK 文档",
+        },
+        export: {
+          title: "配置导出",
+          description:
+            "区间表、算法规范与 100 条测试向量，自建分流器按规范实现即可。",
+          link: "查看分桶规范",
+        },
+      },
+      footer: {
+        label: "页脚链接",
+        license: "AGPL-3.0 许可",
+        github: "GitHub",
+      },
     },
     overview: {
       title: "运营概览",
@@ -60,6 +106,15 @@ export default {
       conclusionsTitle: "最近结论",
       conclusionsDescription: "展示最近 10 个已结束实验的结论与原因。",
       conclusionsEmpty: "暂无已结束的实验结论。",
+      empty: {
+        title: "还没有实验",
+        description: "创建分层并分配流量后，实验状态、事件量与最近结论会汇聚在这里。",
+        body: "从下面任意一步开始：",
+        layers: "新建分层",
+        playground: "分配 Playground",
+        sdk: "接入 SDK",
+        hint: "也可以先在指标库定义指标，再创建实验并查看报告。",
+      },
       columns: {
         experiment: "实验",
         decision: "结论",

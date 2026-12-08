@@ -10,7 +10,6 @@ import UiButton from "../ui/UiButton.vue";
 
 interface NavItem {
   key:
-    | "home"
     | "overview"
     | "layers"
     | "experiments"
@@ -26,7 +25,6 @@ interface NavItem {
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { key: "home", to: "/", roles: null },
   { key: "overview", to: "/overview", roles: null },
   { key: "layers", to: "/layers", roles: null },
   { key: "experiments", to: "/experiments", roles: null },
@@ -83,10 +81,9 @@ const roleLabel = computed(() =>
 
 /**
  * Section links stay active on their own path and on detail sub-paths
- * (detail routes are siblings, not nested records). Home is exact-only.
+ * (detail routes are siblings, not nested records).
  */
 function isSectionActive(item: NavItem): boolean {
-  if (item.to === "/") return false;
   return route.path === item.to || route.path.startsWith(`${item.to}/`);
 }
 
