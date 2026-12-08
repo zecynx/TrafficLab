@@ -716,6 +716,7 @@ export default {
     unknown_action: "未知的操作。",
     internal_server_error: "服务器内部错误，请稍后重试。",
     cannot_disable_self: "不能停用当前登录的账号。",
+    last_admin: "不能移除最后一个租户管理员。",
     layer_name_taken: "该层名称已存在。",
     layer_in_use: "该层仍有实验，无法删除。",
     layer_full: "该层可用流量不足。",
