@@ -46,7 +46,7 @@ const NAV_ITEMS: readonly NavItem[] = [
     roles: ["tenant_admin", "experimenter"],
   },
   { key: "members", to: "/admin/members", roles: ["tenant_admin"] },
-  { key: "tokens", to: "/admin/tokens", roles: ["tenant_admin"] },
+  { key: "tokens", to: "/settings/tokens", roles: null },
   { key: "audit", to: "/admin/audit", roles: ["tenant_admin"] },
 ];
 

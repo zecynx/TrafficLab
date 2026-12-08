@@ -52,8 +52,40 @@ async function register(): Promise<string> {
   return sessionCookieOf(res);
 }
 
+/** Insert a member of `tenantId` directly and return their session cookie. */
+async function addMember(
+  tenantId: string,
+  role: "tenant_admin" | "experimenter" | "viewer",
+  email: string,
+  name: string,
+): Promise<string> {
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    email,
+    name,
+    passwordHash: "unused",
+    status: "active",
+  });
+  await db.insert(memberships).values({
+    id: crypto.randomUUID(),
+    userId,
+    tenantId,
+    role,
+  });
+  const session = await createSession(testEnv.SESSIONS, { userId, tenantId });
+  return `${SESSION_COOKIE}=${session}`;
+}
+
 function createToken(cookie: string, name = "cli"): Promise<Response> {
   return postJson("/api/actions/token.create", { name }, { cookie });
+}
+
+function listTokens(
+  cookie: string,
+  body: Record<string, unknown> = {},
+): Promise<Response> {
+  return postJson("/api/actions/token.list", body, { cookie });
 }
 
 beforeAll(async () => {
@@ -100,19 +132,27 @@ describe("token actions via HTTP bridge", () => {
     expect(me.status).toBe(200);
   });
 
-  it("token credential calling token.create → 403 session_required", async () => {
+  it("token credential calling token.create or token.list → 403 session_required", async () => {
     const cookie = await register();
     const { token } = (await (await createToken(cookie, "cli")).json()) as {
       token: string;
     };
 
-    const res = await postJson(
+    const create = await postJson(
       "/api/actions/token.create",
       { name: "nope" },
       { authorization: `Bearer ${token}` },
     );
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "session_required" });
+    expect(create.status).toBe(403);
+    expect(await create.json()).toEqual({ error: "session_required" });
+
+    const tokenList = await postJson(
+      "/api/actions/token.list",
+      {},
+      { authorization: `Bearer ${token}` },
+    );
+    expect(tokenList.status).toBe(403);
+    expect(await tokenList.json()).toEqual({ error: "session_required" });
   });
 
   it("revoke is idempotent-safe; second revoke and unknown id → 404; cross-tenant id → 404", async () => {
@@ -240,6 +280,155 @@ describe("token actions via HTTP bridge", () => {
     // The 21st create succeeds now that all prior tokens are revoked.
     const again = await createToken(cookie, "again");
     expect(again.status).toBe(200);
+  });
+
+  it("every role can create tokens; the default list is own-only", async () => {
+    const adminCookie = await register();
+    const [tenant] = await db.select({ id: tenants.id }).from(tenants);
+    const experimenterCookie = await addMember(
+      tenant!.id,
+      "experimenter",
+      "exp@example.com",
+      "E",
+    );
+    const viewerCookie = await addMember(
+      tenant!.id,
+      "viewer",
+      "viewer@example.com",
+      "V",
+    );
+
+    expect((await createToken(adminCookie, "admin-token")).status).toBe(200);
+    expect((await createToken(experimenterCookie, "exp-token")).status).toBe(200);
+    expect((await createToken(viewerCookie, "viewer-token")).status).toBe(200);
+
+    const cases = [
+      { cookie: adminCookie, name: "admin-token" },
+      { cookie: experimenterCookie, name: "exp-token" },
+      { cookie: viewerCookie, name: "viewer-token" },
+    ] as const;
+
+    for (const { cookie, name } of cases) {
+      const res = await listTokens(cookie);
+      expect(res.status).toBe(200);
+      const list = (await res.json()) as Array<Record<string, unknown>>;
+      expect(list.map((row) => row.name)).toEqual([name]);
+      expect(list[0]!.userEmail).toBeUndefined();
+    }
+  });
+
+  it("non-admin all:true is ignored and still lists only their own tokens", async () => {
+    const adminCookie = await register();
+    const [tenant] = await db.select({ id: tenants.id }).from(tenants);
+    const experimenterCookie = await addMember(
+      tenant!.id,
+      "experimenter",
+      "exp@example.com",
+      "E",
+    );
+    const viewerCookie = await addMember(
+      tenant!.id,
+      "viewer",
+      "viewer@example.com",
+      "V",
+    );
+
+    expect((await createToken(adminCookie, "admin-token")).status).toBe(200);
+    expect((await createToken(experimenterCookie, "exp-token")).status).toBe(200);
+    expect((await createToken(viewerCookie, "viewer-token")).status).toBe(200);
+
+    for (const { cookie, name } of [
+      { cookie: experimenterCookie, name: "exp-token" },
+      { cookie: viewerCookie, name: "viewer-token" },
+    ] as const) {
+      const res = await listTokens(cookie, { all: true });
+      expect(res.status).toBe(200);
+      const list = (await res.json()) as Array<Record<string, unknown>>;
+      expect(list.map((row) => row.name)).toEqual([name]);
+      expect(list[0]!.userEmail).toBeUndefined();
+    }
+  });
+
+  it("admin all:true lists the whole tenant with each token's owner email", async () => {
+    const adminCookie = await register();
+    const [tenant] = await db.select({ id: tenants.id }).from(tenants);
+    const experimenterCookie = await addMember(
+      tenant!.id,
+      "experimenter",
+      "exp@example.com",
+      "E",
+    );
+    const viewerCookie = await addMember(
+      tenant!.id,
+      "viewer",
+      "viewer@example.com",
+      "V",
+    );
+
+    expect((await createToken(adminCookie, "admin-token")).status).toBe(200);
+    expect((await createToken(experimenterCookie, "exp-token")).status).toBe(200);
+    expect((await createToken(viewerCookie, "viewer-token")).status).toBe(200);
+
+    const res = await listTokens(adminCookie, { all: true });
+    expect(res.status).toBe(200);
+    const list = (await res.json()) as Array<Record<string, unknown>>;
+    expect(list).toHaveLength(3);
+    const owners = Object.fromEntries(list.map((row) => [row.name, row.userEmail]));
+    expect(owners).toEqual({
+      "admin-token": "a@example.com",
+      "exp-token": "exp@example.com",
+      "viewer-token": "viewer@example.com",
+    });
+
+    // The admin's default view is still own-only.
+    const own = await listTokens(adminCookie);
+    expect(own.status).toBe(200);
+    const ownList = (await own.json()) as Array<Record<string, unknown>>;
+    expect(ownList.map((row) => row.name)).toEqual(["admin-token"]);
+  });
+
+  it("experimenter cannot revoke another member's token; admin can", async () => {
+    const adminCookie = await register();
+    const [tenant] = await db.select({ id: tenants.id }).from(tenants);
+    const ownerCookie = await addMember(
+      tenant!.id,
+      "experimenter",
+      "owner@example.com",
+      "Owner",
+    );
+    const peerCookie = await addMember(
+      tenant!.id,
+      "experimenter",
+      "peer@example.com",
+      "Peer",
+    );
+
+    const created = (await (
+      await createToken(ownerCookie, "owner-token")
+    ).json()) as { id: string };
+
+    const denied = await postJson(
+      "/api/actions/token.revoke",
+      { id: created.id },
+      { cookie: peerCookie },
+    );
+    expect(denied.status).toBe(404);
+    expect(await denied.json()).toEqual({ error: "not_found" });
+
+    // The denied attempt must not have revoked the token.
+    const ownerRes = await listTokens(ownerCookie);
+    const ownerList = (await ownerRes.json()) as Array<{
+      revokedAt: string | null;
+    }>;
+    expect(ownerList[0]!.revokedAt).toBeNull();
+
+    const allowed = await postJson(
+      "/api/actions/token.revoke",
+      { id: created.id },
+      { cookie: adminCookie },
+    );
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toEqual({ ok: true });
   });
 
   it("unknown action → 404 unknown_action; bad input → 400 invalid_params", async () => {

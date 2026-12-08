@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "../../api/client";
 import { apiErrorMessage } from "../../api/error-message";
@@ -20,6 +20,8 @@ interface ApiTokenRow {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** Present only when a tenant admin lists all members' tokens. */
+  userEmail?: string;
 }
 
 interface CreateResult {
@@ -44,6 +46,9 @@ const auth = useAuthStore();
 const tokens = ref<ApiTokenRow[]>([]);
 const loading = ref(false);
 const loadError = ref<string | null>(null);
+const showAll = ref(false);
+
+const isAdmin = computed(() => auth.role === "tenant_admin");
 
 const dialog = ref<Dialog>(null);
 const selected = ref<ApiTokenRow | null>(null);
@@ -62,7 +67,7 @@ async function loadTokens(): Promise<void> {
   try {
     tokens.value = await api<ApiTokenRow[]>("/api/actions/token.list", {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify({ all: showAll.value }),
     });
   } catch (cause) {
     loadError.value = messageFor(cause);
@@ -71,33 +76,44 @@ async function loadTokens(): Promise<void> {
   }
 }
 
-const columns = computed<UiTableColumn<ApiTokenRow>[]>(() => [
-  { key: "name", label: t("page.tokens.columns.name") },
-  {
-    key: "prefix",
-    label: t("page.tokens.columns.prefix"),
-  },
-  {
-    key: "createdAt",
-    label: t("page.tokens.columns.createdAt"),
-    formatter: (row) => formatDateTime(row.createdAt),
-  },
-  {
-    key: "lastUsedAt",
-    label: t("page.tokens.columns.lastUsedAt"),
-    formatter: (row) =>
-      row.lastUsedAt === null
-        ? t("page.tokens.neverUsed")
-        : formatDateTime(row.lastUsedAt),
-  },
-  { key: "status", label: t("page.tokens.columns.status"), width: "100px" },
-  {
-    key: "actions",
-    label: t("common.actions"),
-    align: "right",
-    width: "120px",
-  },
-]);
+const columns = computed<UiTableColumn<ApiTokenRow>[]>(() => {
+  const result: UiTableColumn<ApiTokenRow>[] = [
+    { key: "name", label: t("page.tokens.columns.name") },
+  ];
+  if (showAll.value) {
+    result.push({
+      key: "userEmail",
+      label: t("page.tokens.columns.owner"),
+    });
+  }
+  result.push(
+    {
+      key: "prefix",
+      label: t("page.tokens.columns.prefix"),
+    },
+    {
+      key: "createdAt",
+      label: t("page.tokens.columns.createdAt"),
+      formatter: (row) => formatDateTime(row.createdAt),
+    },
+    {
+      key: "lastUsedAt",
+      label: t("page.tokens.columns.lastUsedAt"),
+      formatter: (row) =>
+        row.lastUsedAt === null
+          ? t("page.tokens.neverUsed")
+          : formatDateTime(row.lastUsedAt),
+    },
+    { key: "status", label: t("page.tokens.columns.status"), width: "100px" },
+    {
+      key: "actions",
+      label: t("common.actions"),
+      align: "right",
+      width: "120px",
+    },
+  );
+  return result;
+});
 
 function openCreate(): void {
   if (auth.isDemoAccount) return;
@@ -163,6 +179,10 @@ async function submitRevoke(): Promise<void> {
   }
 }
 
+watch(showAll, () => {
+  void loadTokens();
+});
+
 onMounted(loadTokens);
 </script>
 
@@ -184,6 +204,11 @@ onMounted(loadTokens);
     </header>
 
     <p v-if="loadError" class="admin-error" role="alert">{{ loadError }}</p>
+
+    <label v-if="isAdmin" class="tokens-toggle">
+      <input v-model="showAll" type="checkbox" />
+      <span>{{ t("page.tokens.viewAll") }}</span>
+    </label>
 
     <UiTable
       :columns="columns"
@@ -294,3 +319,21 @@ onMounted(loadTokens);
 </template>
 
 <style scoped src="./admin.css"></style>
+
+<style scoped>
+.tokens-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: flex-start;
+  padding: var(--space-1) var(--space-2);
+  color: var(--fg-muted);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tokens-toggle input {
+  accent-color: var(--accent);
+}
+</style>

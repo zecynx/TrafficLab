@@ -650,6 +650,7 @@ export default {
     tokens: {
       title: "API Token",
       description: "为脚本与 Agent 创建访问凭证。",
+      viewAll: "查看全部成员",
       create: "创建 Token",
       createTitle: "创建 API Token",
       createDescription: "Token 明文只显示一次，请立即保存。",
@@ -671,6 +672,7 @@ export default {
       tokenLabel: "Token 明文",
       columns: {
         name: "名称",
+        owner: "所属成员",
         prefix: "前缀",
         createdAt: "创建时间",
         lastUsedAt: "最近使用",

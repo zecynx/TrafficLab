@@ -115,15 +115,21 @@ export const routes: RouteRecordRaw[] = [
         component: AccountPage,
       },
       {
+        path: "settings/tokens",
+        name: "settings-tokens",
+        component: TokensPage,
+      },
+      {
+        // Legacy admin URL kept as a redirect so old bookmarks still land on
+        // the page now available to every role.
+        path: "admin/tokens",
+        name: "admin-tokens",
+        redirect: { path: "/settings/tokens" },
+      },
+      {
         path: "admin/members",
         name: "admin-members",
         component: MembersPage,
-        meta: { role: "tenant_admin" },
-      },
-      {
-        path: "admin/tokens",
-        name: "admin-tokens",
-        component: TokensPage,
         meta: { role: "tenant_admin" },
       },
       {
