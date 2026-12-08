@@ -170,7 +170,11 @@ authRoutes.post("/register", zValidator("json", registerSchema), async (c) => {
     throw error;
   }
 
-  const token = await createSession(c.env.SESSIONS, result);
+  const token = await createSession(c.env.SESSIONS, {
+    userId: result.userId,
+    tenantId: result.tenantId,
+    sessionVersion: 0,
+  });
   c.header("Set-Cookie", buildSessionCookie(token));
   return c.json({ ok: true });
 });
@@ -206,6 +210,7 @@ authRoutes.post("/login", zValidator("json", loginSchema), async (c) => {
   const token = await createSession(c.env.SESSIONS, {
     userId: user.id,
     tenantId: membership.tenantId,
+    sessionVersion: user.sessionVersion,
   });
   c.header("Set-Cookie", buildSessionCookie(token));
   return c.json({ ok: true });

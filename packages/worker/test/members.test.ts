@@ -224,6 +224,49 @@ describe("member actions via HTTP bridge", () => {
     ).toBe(200);
   });
 
+  it("resetPassword immediately invalidates the member's existing session", async () => {
+    const cookie = await register();
+
+    const invited = await invite(cookie, {
+      email: "reset-session@example.com",
+      name: "ResetSession",
+      role: "viewer",
+    });
+    const { id, initialPassword } = (await invited.json()) as {
+      id: string;
+      initialPassword: string;
+    };
+    const oldCookie = await login("reset-session@example.com", initialPassword);
+    expect(
+      (await SELF.fetch("https://example.com/api/auth/me", {
+        headers: { cookie: oldCookie },
+      })).status,
+    ).toBe(200);
+
+    const res = await postJson(
+      "/api/actions/member.resetPassword",
+      { id },
+      { cookie },
+    );
+    expect(res.status).toBe(200);
+    const { initialPassword: newPassword } = (await res.json()) as {
+      initialPassword: string;
+    };
+
+    const stale = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { cookie: oldCookie },
+    });
+    expect(stale.status).toBe(401);
+    expect(await stale.json()).toEqual({ error: "unauthorized" });
+
+    const freshCookie = await login("reset-session@example.com", newPassword);
+    expect(
+      (await SELF.fetch("https://example.com/api/auth/me", {
+        headers: { cookie: freshCookie },
+      })).status,
+    ).toBe(200);
+  });
+
   it("resetPassword on unknown id → 404 not_found", async () => {
     const cookie = await register();
 

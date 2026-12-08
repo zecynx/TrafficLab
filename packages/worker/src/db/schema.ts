@@ -32,6 +32,11 @@ export const users = sqliteTable("users", {
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
   status: text("status", { enum: ["active", "disabled"] }).notNull().default("active"),
+  /**
+   * Bumped on password reset/change and disable so every existing session
+   * cookie is rejected on its next request. API tokens ignore this counter.
+   */
+  sessionVersion: integer("session_version").notNull().default(0),
   createdAt: createdAt(),
 });
 

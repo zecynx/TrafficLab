@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { generateToken, hashPassword } from "../auth/crypto";
 import { memberships, users } from "../db/schema";
@@ -156,7 +156,10 @@ export const resetMemberPassword = defineAction({
     const passwordHash = await hashPassword(initialPassword);
     await ctx.db
       .update(users)
-      .set({ passwordHash })
+      .set({
+        passwordHash,
+        sessionVersion: sql`${users.sessionVersion} + 1`,
+      })
       .where(eq(users.id, input.id));
 
     return { initialPassword };
@@ -195,12 +198,15 @@ export const disableMember = defineAction({
     }
 
     // We cannot enumerate and delete this user's KV sessions (KV has no
-    // list-by-user), so disabling only flips `users.status`. The session is
-    // still invalidated immediately because `requireAuth` re-checks
-    // `users.status = 'active'` on every request.
+    // list-by-user), so disabling flips `users.status` and bumps the session
+    // version. Both take effect immediately: `requireAuth` re-checks status on
+    // every request and rejects any session whose version is now stale.
     await ctx.db
       .update(users)
-      .set({ status: "disabled" })
+      .set({
+        status: "disabled",
+        sessionVersion: sql`${users.sessionVersion} + 1`,
+      })
       .where(eq(users.id, input.id));
 
     return { ok: true };

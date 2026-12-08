@@ -20,6 +20,32 @@ describe("session", () => {
     const s = await readSession(env.SESSIONS, token);
     expect(s?.userId).toBe("u1");
     expect(s?.tenantId).toBe("t1");
+    expect(s?.sessionVersion).toBe(0);
+  });
+
+  it("stores an explicit session version", async () => {
+    const token = await createSession(env.SESSIONS, {
+      userId: "u1",
+      tenantId: "t1",
+      sessionVersion: 3,
+    });
+    expect((await readSession(env.SESSIONS, token))?.sessionVersion).toBe(3);
+  });
+
+  it("reads a legacy session without sessionVersion as version 0", async () => {
+    const token = await createSession(env.SESSIONS, { userId: "u1", tenantId: "t1" });
+    // Sessions written before user versioning have no `sessionVersion` field.
+    await env.SESSIONS.put(
+      `sess:${token}`,
+      JSON.stringify({ userId: "u1", tenantId: "t1", lastRenewedAt: 0 }),
+      { expirationTtl: SESSION_TTL_SECONDS },
+    );
+
+    const session = await readSession(env.SESSIONS, token);
+    expect(session?.sessionVersion).toBe(0);
+
+    const renewed = await readSessionWithRenewal(env.SESSIONS, token);
+    expect(renewed?.session.sessionVersion).toBe(0);
   });
 
   it("pins the TTL contract and issues 64-hex tokens", async () => {

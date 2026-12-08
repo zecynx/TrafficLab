@@ -35,14 +35,19 @@ export function clearSessionCookie(): string {
 }
 
 /** Re-check `users.status` on every request so disabling a user revokes both
- * credential types immediately, even with a still-valid KV session/token. */
-async function findActiveUser(db: DrizzleDb, userId: string): Promise<boolean> {
+ * credential types immediately, even with a still-valid KV session/token.
+ * Returns the current session version for session comparison. */
+async function findActiveUser(
+  db: DrizzleDb,
+  userId: string,
+): Promise<{ sessionVersion: number } | null> {
   const [user] = await db
-    .select({ status: users.status })
+    .select({ status: users.status, sessionVersion: users.sessionVersion })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
-  return user !== undefined && user.status === "active";
+  if (user === undefined || user.status !== "active") return null;
+  return { sessionVersion: user.sessionVersion };
 }
 
 async function findMembershipRole(
@@ -98,7 +103,7 @@ async function resolveTokenActor(
     .limit(1);
   if (apiToken === undefined) return null;
 
-  if (!(await findActiveUser(db, apiToken.userId))) return null;
+  if ((await findActiveUser(db, apiToken.userId)) === null) return null;
   const role = await findMembershipRole(db, apiToken.userId, apiToken.tenantId);
   if (role === null) return null;
 
@@ -121,7 +126,10 @@ async function resolveSessionActor(
   if (result === null) return null;
 
   const { session } = result;
-  if (!(await findActiveUser(db, session.userId))) return null;
+  const user = await findActiveUser(db, session.userId);
+  if (user === null || user.sessionVersion !== session.sessionVersion) {
+    return null;
+  }
   const role = await findMembershipRole(db, session.userId, session.tenantId);
   if (role === null) return null;
 
@@ -159,7 +167,9 @@ async function resolveActor(
 /**
  * Dual-credential authentication. Bearer `tl_...` first, then the KV session
  * cookie. Both branches re-check `users.status` on every request so disabling a
- * user takes effect immediately even with a live session.
+ * user takes effect immediately even with a live session. Sessions also compare
+ * the stored `sessionVersion` against the user row so password resets revoke
+ * old cookies; API tokens have no session version and ignore it.
  */
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   const actor = await resolveActor(c, createDb(c.env));

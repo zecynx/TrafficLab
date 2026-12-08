@@ -15,6 +15,8 @@ export interface SessionData {
   userId: string;
   tenantId: string;
   lastRenewedAt: number;
+  /** Snapshot of `users.session_version`; a mismatch revokes the session. */
+  sessionVersion: number;
 }
 
 function sessionKey(token: string): string {
@@ -24,10 +26,16 @@ function sessionKey(token: string): string {
 /** Create a session and return its opaque token. */
 export async function createSession(
   kv: KVNamespace,
-  data: Omit<SessionData, "lastRenewedAt">,
+  data: Omit<SessionData, "lastRenewedAt" | "sessionVersion"> & {
+    sessionVersion?: number;
+  },
 ): Promise<string> {
   const token = generateToken();
-  const session: SessionData = { ...data, lastRenewedAt: 0 };
+  const session: SessionData = {
+    ...data,
+    sessionVersion: data.sessionVersion ?? 0,
+    lastRenewedAt: 0,
+  };
   await kv.put(sessionKey(token), JSON.stringify(session), {
     expirationTtl: SESSION_TTL_SECONDS,
   });
@@ -44,7 +52,9 @@ export async function readSession(kv: KVNamespace, token: string): Promise<Sessi
     if (
       typeof parsed.userId !== "string" ||
       typeof parsed.tenantId !== "string" ||
-      typeof parsed.lastRenewedAt !== "number"
+      typeof parsed.lastRenewedAt !== "number" ||
+      (parsed.sessionVersion !== undefined &&
+        typeof parsed.sessionVersion !== "number")
     ) {
       return null;
     }
@@ -52,6 +62,9 @@ export async function readSession(kv: KVNamespace, token: string): Promise<Sessi
       userId: parsed.userId,
       tenantId: parsed.tenantId,
       lastRenewedAt: parsed.lastRenewedAt,
+      // Sessions created before versioning default to 0, matching the
+      // `users.session_version` column default.
+      sessionVersion: parsed.sessionVersion ?? 0,
     };
   } catch {
     return null;

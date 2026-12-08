@@ -216,6 +216,48 @@ describe("auth", () => {
     expect(await me.json()).toEqual({ error: "unauthorized" });
   });
 
+  it("session version mismatch rejects the old cookie; re-login restores access", async () => {
+    const { cookie } = await register("A", "a@example.com");
+    expect((await getWithCookie("/api/auth/me", cookie)).status).toBe(200);
+
+    // Simulate a password reset / change bumping the user's session version.
+    await db
+      .update(users)
+      .set({ sessionVersion: 1 })
+      .where(eq(users.email, "a@example.com"));
+
+    const stale = await getWithCookie("/api/auth/me", cookie);
+    expect(stale.status).toBe(401);
+    expect(await stale.json()).toEqual({ error: "unauthorized" });
+
+    const relogin = await postJson("/api/auth/login", {
+      email: "a@example.com",
+      password,
+    });
+    expect(relogin.status).toBe(200);
+    expect(
+      (await getWithCookie("/api/auth/me", sessionCookieOf(relogin))).status,
+    ).toBe(200);
+  });
+
+  it("session version bump does not revoke API tokens", async () => {
+    const { cookie } = await register("A", "a@example.com");
+    const created = await postJson("/api/actions/token.create", { name: "cli" }, cookie);
+    expect(created.status).toBe(200);
+    const { token } = (await created.json()) as { token: string };
+
+    await db
+      .update(users)
+      .set({ sessionVersion: 1 })
+      .where(eq(users.email, "a@example.com"));
+
+    // Tokens are a separate credential; only `users.status` gates them.
+    const ok = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(ok.status).toBe(200);
+  });
+
   it("logout clears cookie and destroys session", async () => {
     const { response, cookie } = await register("A", "a@example.com");
     const token = sessionTokenOf(response);
