@@ -53,8 +53,11 @@ const stopPolling = trafficlab.startPolling(30_000);
 // stopPolling();
 ```
 
-`refreshConfig()` 会向 `POST {baseUrl}/api/actions/assignment.config` 发送
+`refreshConfig()` 会向 `POST {baseUrl}{apiPrefix}/actions/assignment.config` 发送
 `{ "layer_id": "<layerId>" }`，并携带 `Authorization: Bearer <token>`。
+`apiPrefix` 默认 `/v1`（正式 API）；连接 0.2.0 之前的旧服务时显式传
+`apiPrefix: "/api"`（冻结别名）。首尾斜杠会被归一化（`"api/"` → `"/api"`），
+空串回退到 `/v1`。
 默认超时 10 秒（`timeoutMs` 可覆盖），超时通过 `AbortController` 中止。
 
 ## 事件上报（`track`）
@@ -78,7 +81,7 @@ track(events: TrackEvent[]): Promise<TrackResult>;
 // TrackResult = { accepted, invalid, invalid_samples }
 ```
 
-`track` 向 `POST {baseUrl}/api/events` 发送 `{ "events": [...] }`（Bearer token），
+`track` 向 `POST {baseUrl}{apiPrefix}/events` 发送 `{ "events": [...] }`（Bearer token），
 并自动补齐每条事件的实验归属：
 
 - `unitId` **必填且非空**——`event.ingest` 拒绝缺少 `unit_id` 的行。任何一条

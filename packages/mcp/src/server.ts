@@ -77,8 +77,8 @@ function isTimeoutError(err: unknown): boolean {
  * Builds an MCP server from a Worker action catalog.
  *
  * There is no handwritten tool list: every non-session-only action becomes a
- * tool, and each call is forwarded to `POST /api/actions/{name}` with the
- * configured Bearer token. The Worker remains the only authorization and
+ * tool, and each call is forwarded to `POST {apiPrefix}/actions/{name}` with
+ * the configured Bearer token. The Worker remains the only authorization and
  * business-logic authority.
  */
 export function buildServer(
@@ -121,7 +121,7 @@ export function buildServer(
     try {
       const result = await client.request(
         "POST",
-        `/api/actions/${encodeURIComponent(action.name)}`,
+        `/actions/${encodeURIComponent(action.name)}`,
         { body: args },
       );
       return toToolResult(result);

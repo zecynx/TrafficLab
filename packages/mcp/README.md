@@ -2,7 +2,7 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io) stdio server for TrafficLab, the Cloudflare Workers A/B experimentation platform.
 
-It exposes the TrafficLab command layer as MCP tools. Tools are **generated at startup from the Worker's action catalog** (`GET /api/actions-catalog`): add an action to the Worker registry and the corresponding MCP tool appears automatically. There is no handwritten tool list.
+It exposes the TrafficLab command layer as MCP tools. Tools are **generated at startup from the Worker's action catalog** (`GET {TRAFFICLAB_API_PREFIX}/actions-catalog`): add an action to the Worker registry and the corresponding MCP tool appears automatically. There is no handwritten tool list.
 
 - Node.js **>= 20**.
 - Pure HTTP client: no database access, no business logic re-implemented, no data persisted. The token is read from the environment at startup.
@@ -31,7 +31,10 @@ npx -y @trafficlab/mcp
 | --- | --- | --- | --- |
 | `TRAFFICLAB_BASE_URL` | yes | — | Instance root, e.g. `https://trafficlab.example.com`. Must be an absolute `http(s)` URL; trailing slashes are trimmed. |
 | `TRAFFICLAB_API_TOKEN` | yes | — | API token (`tl_` + 64 hex). Sent as `Authorization: Bearer …`. |
+| `TRAFFICLAB_API_PREFIX` | no | `/v1` | API path prefix. `/v1` is the formal API; `/api` is a frozen alias kept for older servers. Leading and trailing slashes are normalized (`api/` → `/api`); empty falls back to `/v1`. |
 | `TRAFFICLAB_TIMEOUT_MS` | no | `10000` | Per-request timeout in milliseconds; must be a positive integer. |
+
+Set `TRAFFICLAB_API_PREFIX=/api` only when connecting to a TrafficLab server older than 0.2.0, which predates the `/v1` prefix. Current servers accept both prefixes, so the default `/v1` needs no configuration.
 
 If a required variable is missing or invalid, the process exits non-zero and prints copy-paste examples for Claude Code, Cursor, and Codex to stderr. Tokens are never printed or logged.
 
@@ -158,8 +161,10 @@ Write actions require `tenant_admin` or `experimenter`; reads are generally avai
 
 The Worker also exposes the same generated tool set over HTTP:
 
+The endpoint is available under both `/v1/mcp` (formal) and the frozen `/api/mcp` alias. The examples below use `/v1`; older clients that already reference `/api/mcp` keep working unchanged.
+
 ```text
-POST https://trafficlab.example.com/api/mcp
+POST https://trafficlab.example.com/v1/mcp
 Authorization: Bearer <TRAFFICLAB_API_TOKEN>
 Content-Type: application/json
 ```
@@ -177,19 +182,19 @@ Both transports read the same Worker catalog, so tool names, descriptions, schem
 
 ```bash
 # Initialize
-curl -sS https://trafficlab.example.com/api/mcp \
+curl -sS https://trafficlab.example.com/v1/mcp \
   -H "Authorization: Bearer $TRAFFICLAB_API_TOKEN" \
   -H "content-type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1.0.0"}}}'
 
 # List tools
-curl -sS https://trafficlab.example.com/api/mcp \
+curl -sS https://trafficlab.example.com/v1/mcp \
   -H "Authorization: Bearer $TRAFFICLAB_API_TOKEN" \
   -H "content-type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
 # Call a tool
-curl -sS https://trafficlab.example.com/api/mcp \
+curl -sS https://trafficlab.example.com/v1/mcp \
   -H "Authorization: Bearer $TRAFFICLAB_API_TOKEN" \
   -H "content-type: application/json" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"layer_list","arguments":{}}}'
@@ -219,9 +224,9 @@ The stdio connection stays alive, and later calls are unaffected.
 
 ## How generation works
 
-1. On startup, the server calls `GET /api/actions-catalog` with the configured Bearer token.
+1. On startup, the server calls `GET {TRAFFICLAB_API_PREFIX}/actions-catalog` with the configured Bearer token.
 2. Each catalog entry with `sessionOnly: false` is registered as a tool. `sessionOnly` actions are filtered out. The catalog also publishes `trustDefault` and `requiresHuman`; `requiresHuman: true` entries get the pinned trust note appended to their description.
-3. A tool call is forwarded to `POST /api/actions/{name}` with the tool arguments as the JSON body. The hosted HTTP transport resolves the same catalog and dispatches directly.
+3. A tool call is forwarded to `POST {TRAFFICLAB_API_PREFIX}/actions/{name}` with the tool arguments as the JSON body. The hosted HTTP transport resolves the same catalog and dispatches directly.
 4. The Worker still validates the payload, checks permissions and trust policy, writes the audit row, and executes the handler. Success returns the action output; failures map the `{ error, issues? }` envelope to an `isError` tool result.
 
 Because step 2 is driven entirely by the catalog, a new action needs no change in this package.

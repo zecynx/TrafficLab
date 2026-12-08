@@ -2,9 +2,29 @@ export interface McpConfig {
   baseUrl: string;
   token: string;
   timeoutMs: number;
+  /**
+   * API path prefix, always normalized to one leading slash and no trailing
+   * slash. Defaults to `/v1`; use `/api` for servers older than 0.2.0.
+   */
+  apiPrefix: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_API_PREFIX = "/v1";
+
+/**
+ * Normalizes an API path prefix to one leading slash and no trailing slash.
+ *
+ * Lenient by design so configuration copied from a URL or a previous client
+ * version keeps working: `"api"`, `"/api/"`, and `" api/ "` all become
+ * `"/api"`. Missing, empty, or bare `/` prefixes fall back to `/v1`.
+ */
+export function normalizeApiPrefix(raw?: string): string {
+  const trimmed = (raw ?? DEFAULT_API_PREFIX).trim();
+  if (trimmed === "" || trimmed === "/") return DEFAULT_API_PREFIX;
+  const withLeading = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withLeading.replace(/\/+$/, "");
+}
 
 /** Matches the worker's generated tokens: `tl_` + 32 bytes as lowercase hex. */
 const TOKEN_PATTERN = /^tl_[0-9a-f]{64}$/;
@@ -70,12 +90,16 @@ function isValidBaseUrl(value: string): boolean {
  * Reads and validates the MCP server configuration from environment variables.
  * Throws an Error containing copy-paste configuration examples for each agent
  * client when required values are missing or invalid.
+ *
+ * `TRAFFICLAB_API_PREFIX` is optional and lenient: it defaults to `/v1` and is
+ * normalized to one leading slash and no trailing slash.
  */
 export function loadConfig(env: NodeJS.ProcessEnv): McpConfig {
   const rawBaseUrl = env.TRAFFICLAB_BASE_URL?.trim();
   const baseUrl = rawBaseUrl?.replace(/\/+$/, "");
   const token = env.TRAFFICLAB_API_TOKEN?.trim();
   const rawTimeout = env.TRAFFICLAB_TIMEOUT_MS;
+  const apiPrefix = normalizeApiPrefix(env.TRAFFICLAB_API_PREFIX);
 
   const problems: string[] = [];
   if (!baseUrl) {
@@ -117,5 +141,5 @@ export function loadConfig(env: NodeJS.ProcessEnv): McpConfig {
     throw new Error(configurationHelp(problems));
   }
 
-  return { baseUrl: baseUrl!, token: token!, timeoutMs };
+  return { baseUrl: baseUrl!, token: token!, timeoutMs, apiPrefix };
 }

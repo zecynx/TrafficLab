@@ -1,5 +1,9 @@
 export { bucketFor } from "./hash.js";
-export { initTrafficLab, TrafficLabClient } from "./client.js";
+export {
+  initTrafficLab,
+  normalizeApiPrefix,
+  TrafficLabClient,
+} from "./client.js";
 export type {
   InitTrafficLabOptions,
   SdkAssignment,

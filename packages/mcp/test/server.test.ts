@@ -18,6 +18,7 @@ const config = {
   baseUrl: "https://trafficlab.example.com",
   token: validToken,
   timeoutMs: 10_000,
+  apiPrefix: "/v1",
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -76,13 +77,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function connect(catalog: CatalogAction[]): Promise<{
+async function connect(
+  catalog: CatalogAction[],
+  cfg = config,
+): Promise<{
   sdk: Client;
   close: () => Promise<void>;
 }> {
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const server = buildServer(catalog, config);
+  const server = buildServer(catalog, cfg);
   await server.connect(serverTransport);
 
   const sdk = new Client({ name: "test-client", version: "1.0.0" });
@@ -158,7 +162,7 @@ describe("buildServer", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(url).toBe(
-        "https://trafficlab.example.com/api/actions/assignment.assign",
+        "https://trafficlab.example.com/v1/actions/assignment.assign",
       );
       expect(init.method).toBe("POST");
       expect(init.headers).toMatchObject({
@@ -168,6 +172,28 @@ describe("buildServer", () => {
         unitId: "user-1",
         layerId: "checkout",
       });
+    } finally {
+      await close();
+    }
+  });
+
+  it("calls the action endpoint through an explicit apiPrefix", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { sdk, close } = await connect([assignAction], {
+      ...config,
+      apiPrefix: "/api",
+    });
+    try {
+      await sdk.callTool({
+        name: "assignment_assign",
+        arguments: { unitId: "user-1", layerId: "checkout" },
+      });
+
+      expect(String(fetchMock.mock.calls[0]![0])).toBe(
+        "https://trafficlab.example.com/api/actions/assignment.assign",
+      );
     } finally {
       await close();
     }
@@ -295,12 +321,23 @@ describe("fetchCatalog", () => {
     expect(catalog).toEqual([assignAction, createTokenAction]);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      "https://trafficlab.example.com/api/actions-catalog",
+      "https://trafficlab.example.com/v1/actions-catalog",
     );
     expect(init.method).toBe("GET");
     expect(init.headers).toMatchObject({
       authorization: `Bearer ${validToken}`,
     });
+  });
+
+  it("GETs the catalog through an explicit apiPrefix", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchCatalog({ ...config, apiPrefix: "/api" });
+
+    expect(String(fetchMock.mock.calls[0]![0])).toBe(
+      "https://trafficlab.example.com/api/actions-catalog",
+    );
   });
 });
 
@@ -315,8 +352,34 @@ describe("loadConfig", () => {
       baseUrl: "https://trafficlab.example.com",
       token: validToken,
       timeoutMs: 10_000,
+      apiPrefix: "/v1",
     });
   });
+
+  it.each([
+    [undefined, "/v1"],
+    ["", "/v1"],
+    ["/", "/v1"],
+    ["/v1", "/v1"],
+    ["/api", "/api"],
+    ["api", "/api"],
+    ["api/", "/api"],
+    ["/api/", "/api"],
+    ["  /api/  ", "/api"],
+  ])(
+    "normalizes TRAFFICLAB_API_PREFIX %p to %p",
+    (rawPrefix, expected) => {
+      const loaded = loadConfig({
+        TRAFFICLAB_BASE_URL: "https://trafficlab.example.com",
+        TRAFFICLAB_API_TOKEN: validToken,
+        ...(rawPrefix === undefined
+          ? {}
+          : { TRAFFICLAB_API_PREFIX: rawPrefix }),
+      });
+
+      expect(loaded.apiPrefix).toBe(expected);
+    },
+  );
 
   it("rejects a missing token with copy-paste config examples", () => {
     expect(() =>

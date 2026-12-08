@@ -43,6 +43,12 @@ export interface InitTrafficLabOptions {
   token: string;
   /** The layer whose config is fetched and resolved locally. */
   layerId: string;
+  /**
+   * API path prefix. Defaults to `/v1` (the formal API). Set `/api` for
+   * servers older than 0.2.0, where `/api` is the only available prefix.
+   * Leading and trailing slashes are normalized.
+   */
+  apiPrefix?: string;
   /** Abort the config request after this many milliseconds. Default 10_000. */
   timeoutMs?: number;
 }
@@ -71,7 +77,7 @@ interface LayerConfig {
   experiments: ConfigExperiment[];
 }
 
-/** Wire shape for one row posted to `POST /api/events`. */
+/** Wire shape for one row posted to `POST {apiPrefix}/events`. */
 interface WireTrackEvent {
   experiment_id: string;
   event_name: string;
@@ -84,6 +90,20 @@ interface WireTrackEvent {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/**
+ * Normalizes an API path prefix to one leading slash and no trailing slash.
+ *
+ * Lenient by design so configuration copied from a URL or a previous client
+ * version keeps working: `"api"`, `"/api/"`, and `" api/ "` all become
+ * `"/api"`. Missing, empty, or bare `/` prefixes fall back to `/v1`.
+ */
+export function normalizeApiPrefix(raw?: string): string {
+  const trimmed = (raw ?? "/v1").trim();
+  if (trimmed === "" || trimmed === "/") return "/v1";
+  const withLeading = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withLeading.replace(/\/+$/, "");
 }
 
 function parseLayerConfig(raw: unknown): LayerConfig {
@@ -136,8 +156,9 @@ export class TrafficLabClient {
 
   constructor(opts: InitTrafficLabOptions) {
     const baseUrl = opts.baseUrl.replace(/\/+$/, "");
-    this.configUrl = `${baseUrl}/api/actions/assignment.config`;
-    this.eventsUrl = `${baseUrl}/api/events`;
+    const prefix = normalizeApiPrefix(opts.apiPrefix);
+    this.configUrl = `${baseUrl}${prefix}/actions/assignment.config`;
+    this.eventsUrl = `${baseUrl}${prefix}/events`;
     this.token = opts.token;
     this.layerId = opts.layerId;
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -201,7 +222,7 @@ export class TrafficLabClient {
   }
 
   /**
-   * Report a batch of product events to `POST /api/events`.
+   * Report a batch of product events to `POST {apiPrefix}/events`.
    *
    * Each event's attribution is filled in automatically from the local
    * assignment: `variant_id` carries the assignment's variant **key** and

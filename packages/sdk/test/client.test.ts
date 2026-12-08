@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bucketFor } from "../src/hash.js";
-import { initTrafficLab } from "../src/index.js";
+import { initTrafficLab, normalizeApiPrefix } from "../src/index.js";
 
 const BASE_URL = "https://trafficlab.example.com";
 const TOKEN = `tl_${"a".repeat(64)}`;
@@ -149,6 +149,15 @@ function makeClient(timeoutMs?: number) {
   });
 }
 
+function makeClientWithPrefix(apiPrefix: string) {
+  return initTrafficLab({
+    baseUrl: BASE_URL,
+    token: TOKEN,
+    layerId: LAYER_ID,
+    apiPrefix,
+  });
+}
+
 /**
  * Find an input whose real bucket falls in `[start, end)`. Uses the
  * separately vector-pinned hash as ground truth for resolution tests.
@@ -185,7 +194,7 @@ describe("refreshConfig", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe(`${BASE_URL}/api/actions/assignment.config`);
+    expect(url).toBe(`${BASE_URL}/v1/actions/assignment.config`);
     expect(init?.method).toBe("POST");
     expect(new Headers(init?.headers).get("authorization")).toBe(
       `Bearer ${TOKEN}`,
@@ -271,6 +280,58 @@ describe("refreshConfig", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("apiPrefix", () => {
+  it.each([
+    [undefined, "/v1"],
+    ["", "/v1"],
+    ["/", "/v1"],
+    ["v1", "/v1"],
+    ["/api", "/api"],
+    ["api", "/api"],
+    ["api/", "/api"],
+    ["/api/", "/api"],
+    ["  /api/  ", "/api"],
+  ])("normalizes %p to %p", (raw, expected) => {
+    expect(normalizeApiPrefix(raw)).toBe(expected);
+  });
+
+  it("uses the default /v1 prefix for assignment config", async () => {
+    const fetchMock = stubConfigFetch();
+    await makeClient().refreshConfig();
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      `${BASE_URL}/v1/actions/assignment.config`,
+    );
+  });
+
+  it("honors an explicit /api prefix", async () => {
+    const fetchMock = stubConfigFetch();
+    await makeClientWithPrefix("/api").refreshConfig();
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      `${BASE_URL}/api/actions/assignment.config`,
+    );
+  });
+
+  it("normalizes an explicit prefix without leading or trailing slashes", async () => {
+    const fetchMock = stubConfigFetch();
+    await makeClientWithPrefix("api/").refreshConfig();
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      `${BASE_URL}/api/actions/assignment.config`,
+    );
+  });
+
+  it("treats an empty prefix as the default /v1", async () => {
+    const fetchMock = stubConfigFetch();
+    await makeClientWithPrefix("").refreshConfig();
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      `${BASE_URL}/v1/actions/assignment.config`,
+    );
   });
 });
 

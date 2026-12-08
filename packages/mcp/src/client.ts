@@ -65,7 +65,10 @@ export class ApiClient {
 
     let response: Response;
     try {
-      response = await fetch(`${this.cfg.baseUrl}${path}`, init);
+      response = await fetch(
+        `${this.cfg.baseUrl}${this.cfg.apiPrefix}${path}`,
+        init,
+      );
     } catch (error) {
       // Native fetch may include header values in validation errors; the
       // token must never reach a tool result or agent transcript.

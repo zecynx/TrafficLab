@@ -55,10 +55,10 @@ function stubFetch(
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith("/api/actions/assignment.config")) {
+      if (url.endsWith("/actions/assignment.config")) {
         return handlers.config?.() ?? jsonResponse(config);
       }
-      if (url.endsWith("/api/events")) {
+      if (url.endsWith("/events")) {
         return (
           handlers.events?.() ??
           jsonResponse({ accepted: 1, invalid: 0, invalid_samples: [] })
@@ -71,22 +71,23 @@ function stubFetch(
   return fetchMock;
 }
 
-function makeClient() {
+function makeClient(apiPrefix?: string) {
   return initTrafficLab({
     baseUrl: BASE_URL,
     token: TOKEN,
     layerId: LAYER_ID,
+    ...(apiPrefix === undefined ? {} : { apiPrefix }),
   });
 }
 
-/** Extract the JSON body of the single `POST /api/events` call. */
+/** Extract the JSON body of the single `POST .../events` call. */
 function trackedPayload(fetchMock: ReturnType<typeof vi.fn>): {
   events: Array<Record<string, unknown>>;
 } {
   const call = fetchMock.mock.calls.find(([url]) =>
-    String(url).endsWith("/api/events"),
+    String(url).endsWith("/events"),
   );
-  if (call === undefined) throw new Error("no /api/events request was made");
+  if (call === undefined) throw new Error("no /events request was made");
   return JSON.parse((call[1] as RequestInit).body as string);
 }
 
@@ -113,9 +114,10 @@ describe("track", () => {
     expect(result).toEqual({ accepted: 1, invalid: 0, invalid_samples: [] });
 
     const call = fetchMock.mock.calls.find(([url]) =>
-      String(url).endsWith("/api/events"),
+      String(url).endsWith("/events"),
     );
     expect(call).toBeDefined();
+    expect(String(call![0])).toBe(`${BASE_URL}/v1/events`);
     const init = call![1] as RequestInit;
     expect(init.method).toBe("POST");
     expect(new Headers(init.headers).get("authorization")).toBe(
@@ -139,6 +141,21 @@ describe("track", () => {
     expect(Number.isSafeInteger(event.ts)).toBe(true);
     expect(event.ts as number).toBeGreaterThan(0);
     expect(event).not.toHaveProperty("event");
+  });
+
+  it("posts to the configured apiPrefix for both endpoints", async () => {
+    const fetchMock = stubFetch();
+    const client = makeClient("/api");
+    await client.refreshConfig();
+
+    await client.track([
+      { experimentId: "exp-variants", event: "click", unitId: "user-42" },
+    ]);
+
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      `${BASE_URL}/api/actions/assignment.config`,
+      `${BASE_URL}/api/events`,
+    ]);
   });
 
   it("omits attribution fields for a unit outside every experiment", async () => {
