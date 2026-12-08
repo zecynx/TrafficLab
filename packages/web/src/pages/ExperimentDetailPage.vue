@@ -2482,7 +2482,7 @@ async function submitDelete(): Promise<void> {
           type="number"
           min="0.01"
           max="100"
-          step="0.1"
+          step="0.01"
           :label="t('page.experimentDetail.editTrafficShare')"
           :hint="t('page.experimentDetail.editTrafficShareHint')"
           :disabled="pending"
@@ -2549,7 +2549,7 @@ async function submitDelete(): Promise<void> {
                 type="number"
                 min="0"
                 max="100"
-                step="0.01"
+                step="any"
                 :label="t('page.experimentDetail.editVariantShare')"
                 :disabled="pending"
                 required
