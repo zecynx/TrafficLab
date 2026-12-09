@@ -13,12 +13,12 @@ compatibility_date = "2025-10-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "trafficlab"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "e453795f-bba7-4d55-9b06-898f0382f2d9"
 migrations_dir = "../core/drizzle"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "00000000000000000000000000000000"
+id = "d347b13612c143e695afd2ed662c2da3"
 
 [[queues.producers]]
 binding = "EVENTS_QUEUE"
@@ -63,12 +63,12 @@ DEMO_MODE = "true"
 [[env.demo.d1_databases]]
 binding = "DB"
 database_name = "trafficlab"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "e453795f-bba7-4d55-9b06-898f0382f2d9"
 migrations_dir = "../core/drizzle"
 
 [[env.demo.kv_namespaces]]
 binding = "SESSIONS"
-id = "00000000000000000000000000000000"
+id = "d347b13612c143e695afd2ed662c2da3"
 
 [[env.demo.queues.producers]]
 binding = "EVENTS_QUEUE"
