@@ -9,6 +9,7 @@
 
 import type { Database } from "../db/database";
 import { dimensionSets } from "../db/schema";
+import { sha256Hex } from "../web-crypto";
 import { ACTIVE_DIMENSIONS, type DimensionValues } from "./registry";
 
 export const ALL_DIMENSION_SET_ID = "__all__";
@@ -37,15 +38,7 @@ export function canonicalDimensionJson(values: DimensionValues): string {
 
 /** Lowercase hex SHA-256 of the canonical JSON, via Web Crypto. */
 export async function dimensionSetId(values: DimensionValues): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest(
-    "SHA-256",
-    encoder.encode(canonicalDimensionJson(values)),
-  );
-  let hex = "";
-  for (const byte of new Uint8Array(digest)) {
-    hex += byte.toString(16).padStart(2, "0");
-  }
-  return hex;
+  return sha256Hex(encoder.encode(canonicalDimensionJson(values)));
 }
 
 function setRow(id: string, dimensionsJson: string, values: DimensionValues) {

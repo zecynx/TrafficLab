@@ -10,6 +10,8 @@
  * import `node:crypto`.
  */
 
+import { sha256Hex } from "../web-crypto";
+
 export const QUERY_IDENTITY_VERSION = 1;
 
 const encoder = new TextEncoder();
@@ -29,10 +31,5 @@ export function normalizeQuery(value: string): string {
  * characters. Empty and whitespace-only input both hash the empty string.
  */
 export async function queryHash(value: string): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", encoder.encode(normalizeQuery(value)));
-  let hex = "";
-  for (const byte of new Uint8Array(digest)) {
-    hex += byte.toString(16).padStart(2, "0");
-  }
-  return hex;
+  return sha256Hex(encoder.encode(normalizeQuery(value)));
 }
