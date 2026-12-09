@@ -15,6 +15,12 @@ Phase 1 ports the Node conformance reference `query-identity.mjs` into
 runtimes must reproduce the same vectors with a runtime-appropriate SHA-256
 (for example Web Crypto), not by importing `node:crypto`.
 
+Phase 1 implements the dimensional measurement contract in `packages/core`
+(`dimension_sets`, `rollup_facts`, and the `report.slices` action). The Phase 0
+files in this directory remain the authority for artifact shapes and
+semantics; the implementation adds physical tables and a read path without
+changing any contract payload.
+
 Schema-backed contract artifacts carry `"version": 1`. Changes are additive; a
 breaking shape change requires a new contract version and new conformance
 vectors. Action request/response wrappers may omit a version where the API
