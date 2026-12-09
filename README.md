@@ -210,7 +210,7 @@ cp packages/worker/.dev.vars.example packages/worker/.dev.vars
 | Cron Trigger（默认环境） | `37 3 * * *`、`13,43 * * * *`、`23,53 * * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行；每小时 :13 / :43 刷新 running 实验报告快照；每小时 :23 / :53 同步 QueryJudge 轮次并拉取完结指标 | `wrangler.toml` 的 `[triggers]`，部署后自动生效；`[env.demo]` 显式声明 `crons = []`，不跑任何 Cron |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
 
-> **demo 共享与隔离**：`[env.demo]` 与顶层指向同一套 `trafficlab` D1、`SESSIONS` KV 与 `event-ingest` Queue，不创建 `trafficlab-demo` / `event-ingest-demo`。因此该 D1 实际是 demo 专用库（CI 每次部署会清空并重建业务表）；如果要再部署默认环境，必须另建 D1 / KV，且使用另一个队列或停掉 demo 的 consumer——Cloudflare 每个队列只允许一个 consumer 配置生效，不要同时部署 demo 与默认环境 Worker。
+> **demo 共享与隔离**：`[env.demo]` 与顶层指向同一套 `trafficlab` D1、`SESSIONS` KV 与 `event-ingest` Queue，不创建 `trafficlab-demo` D1 / `event-ingest-demo` Queue。因此该 D1 实际是 demo 专用库（CI 每次部署会清空并重建业务表）；如果要再部署默认环境，必须另建 D1 / KV，且使用另一个队列或停掉 demo 的 consumer——Cloudflare 每个队列只允许一个 consumer 配置生效，不要同时部署 demo 与默认环境 Worker。
 
 > **Cron 去重清理**：`wrangler.toml` 声明 `crons = ["37 3 * * *"]`，Cloudflare 每天 03:37 UTC 触发 `packages/worker/src/cron/cleanup.ts`。它按 500 行一批删除 `created_at` 早于 7 天（`604800` 秒）的 `event_dedup` 记录，并在 `audit_logs` 写一条 `system.dedup_cleanup` 审计（`tenant_id = "system"`，记录删除行数）。该清理只影响去重窗口，不删除 rollup；Cron 无需额外资源或手动配置。
 >
@@ -411,7 +411,7 @@ Demo 账号调用以下动作会返回 `403 { "error": "demo_guarded" }`。服�
 
 ### Cloudflare demo 部署（免费计划）
 
-demo 与顶层共享同一套资源，**不创建** `trafficlab-demo` / `event-ingest-demo`。命名环境不继承 bindings，`[env.demo]` 已重新声明 D1 / KV / Queue / Assets（id 是占位符）；`triggers` 可继承，但 demo 用 `crons = []` 显式覆盖顶层三个 Cron——不要删掉该块，否则会继承全部默认 cron。
+demo 与顶层共享同一套资源，**不创建** `trafficlab-demo` D1 / `event-ingest-demo` Queue。命名环境不继承 bindings，`[env.demo]` 已重新声明 D1 / KV / Queue / Assets（id 是占位符）；`triggers` 可继承，但 demo 用 `crons = []` 显式覆盖顶层三个 Cron——不要删掉该块，否则会继承全部默认 cron。
 
 **一次性 provisioning**（在仓库根目录执行）：
 
@@ -433,10 +433,10 @@ pnpm --filter worker exec wrangler secret put DEMO_RESET_TOKEN --env demo  # 可
 # 3. 本地检查
 pnpm -r --workspace-concurrency=1 test
 pnpm --filter web build
-pnpm --filter worker exec wrangler deploy --env demo --dry-run          # 确认 EVENTS_QUEUE → event-ingest、crons=[]
+pnpm --filter worker exec wrangler deploy --env demo --dry-run          # 确认 bindings 与 bundle；dry-run 不验证 Cron 是否触发
 ```
 
-GitHub 仓库 secrets：`CLOUDFLARE_API_TOKEN`（需要 Workers / D1 / KV / Queues 编辑权限）与 `CLOUDFLARE_ACCOUNT_ID`。可选 repo variable `DEMO_URL` 指定 smoke 地址；未设置时 CI 通过 Cloudflare API 拼出 `https://trafficlab-demo.<subdomain>.workers.dev`。
+GitHub 仓库 secrets：`CLOUDFLARE_API_TOKEN`（需要 Workers / D1 / KV / Queues 编辑权限）与 `CLOUDFLARE_ACCOUNT_ID`。可选 repo variable `DEMO_URL` 指定 smoke 地址；未设置时 CI 通过 Cloudflare API 拼出 `https://trafficlab-demo.<subdomain>.workers.dev`，因此 token 还需具备账号级读取权限（至少能读 workers.dev subdomain）。
 
 **发布**：推 `v*` tag（或在 Actions 里对已有 tag 重跑 workflow）：
 
@@ -445,7 +445,7 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-CI 会先跑 preflight（复用 main 的绿色构建）→ 远程迁移（`--force`）→ 生成并导入 seed SQL → `wrangler deploy --env demo` → smoke。demo 没有独立 `deploy.sh`；也不要同时部署默认环境去消费同一个 `event-ingest`（Cloudflare 每个队列只允许一个 consumer 配置生效）。
+CI 会先跑 preflight（复用 main 的绿色构建）→ 远程迁移（`--force`）→ 生成并导入 seed SQL → `wrangler deploy --env demo` → smoke。demo 没有独立 `deploy.sh`；也不要同时部署默认环境去消费同一个 `event-ingest`（Cloudflare 每个队列只允许一个 consumer 配置生效）。`deploy` job 已有 `concurrency: deploy-demo`，但仍建议一次只推一个 tag：后一个 tag 会排队，再对同一套 D1 执行迁移 / seed / 部署。
 
 **部署后 smoke / demo 登录**：
 

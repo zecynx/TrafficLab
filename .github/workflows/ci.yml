@@ -316,6 +316,10 @@ jobs:
         run: |
           set -euo pipefail
 
+          redact_session() {
+            sed -E 's/(tl_session=)[^;[:space:]]*/\1[redacted]/g'
+          }
+
           fail() {
             echo "::error::$1"
             echo "--- health ---"
@@ -324,12 +328,33 @@ jobs:
             head -c 500 /tmp/demo-index.html 2>/dev/null || true
             echo "--- demo status ---"
             cat /tmp/demo-status.json 2>/dev/null || true
-            echo "--- login headers ---"
-            cat /tmp/demo-login-headers 2>/dev/null || true
+            echo "--- login headers (session redacted) ---"
+            redact_session < /tmp/demo-login-headers 2>/dev/null || true
             echo "--- login body ---"
             cat /tmp/demo-login-body 2>/dev/null || true
             exit 1
           }
+
+          # `wrangler deploy` returns before the new version is necessarily
+          # serving every edge. Retry briefly so propagation lag is not a
+          # deploy failure, but stay bounded so a broken deploy still fails.
+          ready=0
+          for attempt in $(seq 1 10); do
+            if curl -fsS "$BASE_URL/v1/health" -o /tmp/demo-health.json \
+              && curl -fsS "$BASE_URL/" -o /tmp/demo-index.html; then
+              if grep -q '"ok":true' /tmp/demo-health.json \
+                && grep -qi '<div id="app">' /tmp/demo-index.html; then
+                ready=1
+                break
+              fi
+            fi
+            if [ "$attempt" -lt 10 ]; then
+              sleep 2
+            fi
+          done
+          if [ "$ready" -ne 1 ]; then
+            fail "Demo did not become ready at $BASE_URL after 10 attempts"
+          fi
 
           curl -fsS "$BASE_URL/v1/health" -o /tmp/demo-health.json \
             || fail "GET /v1/health failed"

@@ -47,8 +47,10 @@ export function handleScheduled(
     ctx.waitUntil(handleQjSync(services.db, services.config));
     return;
   }
-  // Demo-only daily reseed. The handler itself checks DEMO_MODE, so a
-  // non-demo deployment that somehow receives this trigger stays inert.
+  // Demo-only reseed compatibility path. `[env.demo]` declares `crons = []`
+  // (CI imports seed SQL instead), but a host that schedules this trigger
+  // still works. The handler itself checks DEMO_MODE, so a non-demo
+  // deployment that somehow receives it stays inert.
   if (controller.cron === DEMO_RESET_CRON) {
     ctx.waitUntil(
       handleDemoReset(services.db, services.passwords, services.config),

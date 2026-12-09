@@ -27,6 +27,14 @@ describe("buildDemoSeedSql", () => {
     expect(sql).toContain('INSERT INTO "tenants"');
     expect(sql).toContain('INSERT INTO "users"');
     expect(sql).toContain('INSERT INTO "rollups"');
+    // 0000_init.sql creates `memberships` before its parents; the emitted SQL
+    // must still insert the parents first for D1's non-transactional import.
+    expect(sql.indexOf('INSERT INTO "tenants"')).toBeLessThan(
+      sql.indexOf('INSERT INTO "memberships"'),
+    );
+    expect(sql.indexOf('INSERT INTO "users"')).toBeLessThan(
+      sql.indexOf('INSERT INTO "memberships"'),
+    );
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trafficlab-demo-seed-"));
     dirs.push(dir);
@@ -34,21 +42,41 @@ describe("buildDemoSeedSql", () => {
     migrateDatabase(db);
 
     try {
-      const apply = () => raw.exec(`BEGIN;\n${sql}\nCOMMIT;`);
+      // Match D1 `/import`: every statement autocommits, so impossible FK
+      // orderings and deferred-only fixes fail here instead of in CI.
+      raw.pragma("foreign_keys = ON");
+      expect(raw.pragma("foreign_keys", { simple: true })).toBe(1);
+      expect(raw.inTransaction).toBe(false);
+
+      const apply = () => {
+        raw.exec(sql);
+        expect(raw.inTransaction).toBe(false);
+      };
+
       apply();
       const first = {
         tenants: count(raw, "tenants"),
         users: count(raw, "users"),
+        memberships: count(raw, "memberships"),
+        experiments: count(raw, "experiments"),
         rollups: count(raw, "rollups"),
       };
       apply();
       const second = {
         tenants: count(raw, "tenants"),
         users: count(raw, "users"),
+        memberships: count(raw, "memberships"),
+        experiments: count(raw, "experiments"),
         rollups: count(raw, "rollups"),
       };
 
-      expect(first).toEqual({ tenants: 1, users: 2, rollups: 168 });
+      expect(first).toEqual({
+        tenants: 1,
+        users: 2,
+        memberships: 2,
+        experiments: 3,
+        rollups: 168,
+      });
       expect(second).toEqual(first);
       expect(raw.pragma("foreign_key_check")).toEqual([]);
     } finally {
