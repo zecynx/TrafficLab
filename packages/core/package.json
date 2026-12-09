@@ -24,6 +24,7 @@
     "./errors": "./src/errors.ts",
     "./validation": "./src/validation.ts",
     "./auth": "./src/auth/index.ts",
+    "./auth/demo-password": "./src/auth/demo-password.ts",
     "./auth/tokens": "./src/auth/tokens.ts",
     "./auth/session": "./src/auth/session.ts",
     "./actions": "./src/actions/index.ts",
