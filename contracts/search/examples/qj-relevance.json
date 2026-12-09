@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "experiment_id": "exp_search_v1",
+  "batch": 1,
+  "query_set_id": "qs_head_2026_12",
+  "query_set_version": 1,
+  "frozen_query_count": 1000,
+  "paired": true,
+  "mode": "guardrail",
+  "threshold": -0.02,
+  "min_coverage": 0.9,
+  "per_query_available": true,
+  "runs": [
+    {
+      "variant_key": "control",
+      "is_control": true,
+      "qj_round_id": "qjr_2026_12_b1_control",
+      "query_set_id": "qs_head_2026_12",
+      "query_set_version": 1,
+      "judged_queries": 1000,
+      "metrics": {
+        "ndcg": { "10": 0.72 },
+        "by_category": [
+          { "category_id": "digital", "ndcg": 0.75, "n": 600 },
+          { "category_id": "apparel", "ndcg": 0.69, "n": 400 }
+        ],
+        "by_intent": [
+          { "intent_type": "target_finding", "ndcg": 0.74, "n": 650 },
+          { "intent_type": "exploration", "ndcg": 0.69, "n": 350 }
+        ],
+        "by_frequency": [
+          { "frequency_bucket": "head", "ndcg": 0.78, "n": 300 },
+          { "frequency_bucket": "torso", "ndcg": 0.72, "n": 400 },
+          { "frequency_bucket": "tail", "ndcg": 0.66, "n": 300 }
+        ]
+      }
+    },
+    {
+      "variant_key": "treatment",
+      "is_control": false,
+      "qj_round_id": "qjr_2026_12_b1_treatment",
+      "query_set_id": "qs_head_2026_12",
+      "query_set_version": 1,
+      "judged_queries": 1000,
+      "metrics": {
+        "ndcg": { "10": 0.69 },
+        "by_category": [
+          { "category_id": "digital", "ndcg": 0.71, "n": 600 },
+          { "category_id": "apparel", "ndcg": 0.66, "n": 400 }
+        ],
+        "by_intent": [
+          { "intent_type": "target_finding", "ndcg": 0.71, "n": 650 },
+          { "intent_type": "exploration", "ndcg": 0.63, "n": 350 }
+        ],
+        "by_frequency": [
+          { "frequency_bucket": "head", "ndcg": 0.75, "n": 300 },
+          { "frequency_bucket": "torso", "ndcg": 0.69, "n": 400 },
+          { "frequency_bucket": "tail", "ndcg": 0.63, "n": 300 }
+        ]
+      }
+    }
+  ],
+  "relevance_coverage": 1.0,
+  "online_coverage": 0.42,
+  "verdict": "regressed",
+  "decision_impact": "investigate_relevance"
+}
