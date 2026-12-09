@@ -1,6 +1,8 @@
 import type { CoreConfig } from "./config";
 import type { Database } from "./db/database";
 
+export type { CoreConfig } from "./config";
+
 /** Key/value session storage (Cloudflare KV, SQLite, in-memory, ...). */
 export interface SessionStore {
   get(key: string): Promise<string | null>;
