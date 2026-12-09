@@ -1,9 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { eq } from "drizzle-orm";
+import { withServices } from "@trafficlab/core/runtime/services";
 import { Hono } from "hono";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { hashApiToken } from "../src/auth/crypto";
+import { hashApiToken, hashPassword, verifyPassword } from "../src/auth/crypto";
 import { readSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import {
@@ -22,12 +23,14 @@ import {
   SESSION_COOKIE,
   type AppEnv,
 } from "../src/middleware/auth";
+import { buildServices } from "../src/index";
 import { bootstrapTenant } from "../src/routes/auth";
 
 const testEnv = env as unknown as Env;
 const db = createDb(testEnv);
 
 const password = "correct-horse-battery-staple";
+const passwords = { hash: hashPassword, verify: verifyPassword };
 
 function postJson(path: string, body: unknown, cookie?: string): Promise<Response> {
   return SELF.fetch(`https://example.com${path}`, {
@@ -138,18 +141,22 @@ describe("auth", () => {
   });
 
   it("concurrent bootstrap conflict maps to 409 bootstrap_conflict", async () => {
-    const first = await bootstrapTenant(db, {
-      name: "A",
-      email: "a@example.com",
-      password,
-    });
+    const first = await bootstrapTenant(
+      db,
+      { name: "A", email: "a@example.com", password },
+      passwords,
+    );
     expect(first.userId).toEqual(expect.any(String));
     expect(first.tenantId).toEqual(expect.any(String));
 
     // The second entrant loses the setup_state UNIQUE race even with a fresh
     // email, so this must map to bootstrap_conflict (not email_taken).
     await expect(
-      bootstrapTenant(db, { name: "B", email: "b@example.com", password }),
+      bootstrapTenant(
+        db,
+        { name: "B", email: "b@example.com", password },
+        passwords,
+      ),
     ).rejects.toMatchObject({ status: 409, code: "bootstrap_conflict" });
 
     expect(await db.select().from(tenants)).toHaveLength(1);
@@ -158,17 +165,21 @@ describe("auth", () => {
   });
 
   it("email collision maps to 409 email_taken and rolls the batch back", async () => {
-    await bootstrapTenant(db, {
-      name: "A",
-      email: "a@example.com",
-      password,
-    });
+    await bootstrapTenant(
+      db,
+      { name: "A", email: "a@example.com", password },
+      passwords,
+    );
     // Only reachable with the sentinel absent (the route pre-check masks it),
     // but the service must still map the users.email UNIQUE violation.
     await db.delete(setupState);
 
     await expect(
-      bootstrapTenant(db, { name: "B", email: "a@example.com", password }),
+      bootstrapTenant(
+        db,
+        { name: "B", email: "a@example.com", password },
+        passwords,
+      ),
     ).rejects.toMatchObject({ status: 409, code: "email_taken" });
 
     // The failed batch must not leak the sentinel/tenant inserts.
@@ -347,6 +358,7 @@ describe("middleware", () => {
     const [membership] = await db.select().from(memberships);
 
     const app = new Hono<AppEnv>();
+    app.use("*", withServices(buildServices));
     app.get("/session", requireAuth, requireSession, (c) => c.json({ ok: true }));
     app.get("/admin", requireAuth, requireRole("tenant_admin"), (c) => c.json({ ok: true }));
     app.get("/viewer", requireAuth, requireRole("viewer"), (c) => c.json({ ok: true }));

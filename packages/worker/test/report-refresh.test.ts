@@ -689,7 +689,7 @@ describe("report.refresh", () => {
       .where(eq(experimentMetrics.experimentId, scenario.experimentId));
     vi.spyOn(console, "log").mockImplementation(() => {});
 
-    const output = await handleScheduledReportRefresh(testEnv);
+    const output = await handleScheduledReportRefresh(db);
 
     expect(output).toEqual({ refreshed: 0, skipped: 1 });
     expect(await snapshotsFor(scenario.experimentId)).toHaveLength(0);
@@ -844,7 +844,7 @@ describe("trust policy", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
     // Default policy is auto: the cron refreshes.
-    const first = await handleScheduledReportRefresh(testEnv);
+    const first = await handleScheduledReportRefresh(db);
     expect(first).toEqual({ refreshed: 1, skipped: 0 });
     expect(await snapshotsFor(scenario.experimentId)).toHaveLength(1);
 
@@ -856,7 +856,7 @@ describe("trust policy", () => {
       { action: "report.refresh", mode: "confirm" },
     );
 
-    const second = await handleScheduledReportRefresh(testEnv);
+    const second = await handleScheduledReportRefresh(db);
     expect(second).toEqual({ refreshed: 0, skipped: 1 });
     expect(await snapshotsFor(scenario.experimentId)).toHaveLength(0);
     expect(

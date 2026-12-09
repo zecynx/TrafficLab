@@ -20,7 +20,11 @@ import {
   variants,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
-import { handleEventIngestBatch } from "../src/queues/event-ingest";
+import { coreConfigFromEnv } from "../src/adapters/core-config";
+import {
+  handleEventIngestBatch,
+  type IngestBatch,
+} from "../src/queues/event-ingest";
 
 const testEnv = env as unknown as Env;
 const db = createDb(testEnv);
@@ -165,8 +169,9 @@ async function runConsumer(
 ): Promise<MessageStub[]> {
   const messages = bodies.map(makeMessage);
   await handleEventIngestBatch(
-    { messages } as unknown as MessageBatch,
-    testEnv,
+    db,
+    coreConfigFromEnv(testEnv),
+    { messages } as unknown as IngestBatch,
   );
   return messages;
 }

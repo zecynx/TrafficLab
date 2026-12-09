@@ -64,7 +64,7 @@ describe("scheduled dedup cleanup", () => {
       { eventId: "fresh", createdAt: new Date(now - HOUR_MS) },
     ]);
 
-    await handleScheduledCleanup(testEnv);
+    await handleScheduledCleanup(db);
 
     const remaining = await db.select().from(eventDedup);
     expect(remaining.map((row) => row.eventId)).toEqual(["fresh"]);
@@ -80,7 +80,7 @@ describe("scheduled dedup cleanup", () => {
     await insertExpiredRows(501);
     await db.insert(eventDedup).values({ eventId: "fresh" });
 
-    await handleScheduledCleanup(testEnv);
+    await handleScheduledCleanup(db);
 
     const remaining = await db.select().from(eventDedup);
     expect(remaining.map((row) => row.eventId)).toEqual(["fresh"]);

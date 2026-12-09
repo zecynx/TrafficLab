@@ -10,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { coreConfigFromEnv } from "../src/adapters/core-config";
 import { handleQjSync } from "../src/cron/qj-sync";
 import { encryptCredential } from "../src/crypto/credential";
 import { createDb } from "../src/db/client";
@@ -176,7 +177,7 @@ describe("qj sync", () => {
         jsonResponse({ status: "rating", total: 1, pending: 1, llm: {} }),
     });
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const done = await rowByRoundId("round-done");
     expect(done?.status).toBe("done");
@@ -203,7 +204,7 @@ describe("qj sync", () => {
         jsonResponse({ error: "round not found" }, 404),
     });
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const row = await rowByRoundId("round-deleted");
     expect(row?.status).toBe("failed");
@@ -226,7 +227,7 @@ describe("qj sync", () => {
       "/api/rounds/round-online/metrics": () => jsonResponse(METRICS),
     });
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const offline = await rowByRoundId("round-offline");
     expect(offline?.status).toBe("rating");
@@ -249,11 +250,11 @@ describe("qj sync", () => {
       },
     });
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
     const first = await rowByRoundId("round-flaky");
     expect(first?.status).toBe("rating");
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
     const second = await rowByRoundId("round-flaky");
     expect(second?.status).toBe("rating");
     expect(second?.error).toContain("QueryJudge could not be reached");
@@ -269,7 +270,7 @@ describe("qj sync", () => {
     // No QJ request can be made without a token.
     stubQj({});
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const row = await rowByRoundId("round-rotated");
     expect(row?.status).toBe("rating");
@@ -284,7 +285,7 @@ describe("qj sync", () => {
 
     stubQj({});
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const row = await rowByRoundId("round-disabled");
     expect(row?.status).toBe("failed");
@@ -305,7 +306,7 @@ describe("qj sync", () => {
         jsonResponse({ error: "round not found" }, 404),
     });
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const batchOne = await rowByRoundId("round-batch-1");
     expect(batchOne?.batch).toBe(1);
@@ -325,7 +326,7 @@ describe("qj sync", () => {
         jsonResponse({ status: "rating", total: 1, pending: 1, llm: {} }),
     });
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const row = await rowByRoundId("round-creating");
     expect(row?.status).toBe("rating");
@@ -337,7 +338,7 @@ describe("qj sync", () => {
 
     stubQj({});
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const rows = await db.select().from(qjRounds);
     expect(rows).toHaveLength(1);
@@ -356,7 +357,7 @@ describe("qj sync", () => {
 
     stubQj({});
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     const rows = await db.select().from(qjRounds);
     expect(rows).toHaveLength(1);
@@ -403,7 +404,7 @@ describe("qj sync", () => {
       },
     });
 
-    await handleQjSync(testEnv);
+    await handleQjSync(db, coreConfigFromEnv(testEnv));
 
     // The stale self-heal must not overwrite the launch's newer state.
     const [after] = await db
@@ -451,7 +452,7 @@ describe("qj sync", () => {
         "/api/rounds/round-down-4/progress": networkDown,
       });
 
-      await handleQjSync(testEnv);
+      await handleQjSync(db, coreConfigFromEnv(testEnv));
 
       // The breaker tripped after three consecutive failures: the fourth row
       // was never polled and no retry summary was written for it.

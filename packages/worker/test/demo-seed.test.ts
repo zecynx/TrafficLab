@@ -3,6 +3,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
+import { coreConfigFromEnv } from "../src/adapters/core-config";
 import { hashPassword, verifyPassword } from "../src/auth/crypto";
 import { handleDemoReset } from "../src/cron/demo-reset";
 import { createDb } from "../src/db/client";
@@ -289,7 +290,7 @@ describe("handleDemoReset", () => {
       createdBy: "visitor",
     });
 
-    await handleDemoReset(demoEnv);
+    await handleDemoReset(db, passwords, coreConfigFromEnv(demoEnv));
 
     expect(
       await db
@@ -306,7 +307,7 @@ describe("handleDemoReset", () => {
     expect(await tableCounts()).toEqual(countsBefore);
 
     // Re-running the reset produces exactly the same row counts.
-    await handleDemoReset(demoEnv);
+    await handleDemoReset(db, passwords, coreConfigFromEnv(demoEnv));
     expect(await tableCounts()).toEqual(countsBefore);
   });
 
@@ -350,7 +351,7 @@ describe("handleDemoReset", () => {
     });
 
     await seedDemo(db, passwords);
-    await handleDemoReset(demoEnv);
+    await handleDemoReset(db, passwords, coreConfigFromEnv(demoEnv));
 
     expect(
       await db.select().from(tenants).where(eq(tenants.id, "tenant-b")),

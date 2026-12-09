@@ -295,7 +295,7 @@ describe("hosted transport parity", () => {
   // duplicates the static text and the dot→underscore rule. This guard fails
   // as soon as either copy drifts from stdio.
   const hostedSource = readFileSync(
-    fileURLToPath(new URL("../../worker/src/mcp/http.ts", import.meta.url)),
+    fileURLToPath(new URL("../../core/src/mcp/http.ts", import.meta.url)),
     "utf8",
   );
 
