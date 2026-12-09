@@ -25,6 +25,17 @@ describe("compareMetric", () => {
     ).toBeNull();
   });
 
+  it("returns no zero-width CI for a zero-event count comparison", () => {
+    const zeroEvents = { ...rate(0, 100), value: 0 };
+    const result = compareMetric("count", zeroEvents, zeroEvents);
+    // Identical zero rates are still p = 1, but a zero unpooled SE cannot
+    // support a confidence interval.
+    expect(result.pValue).toBe(1);
+    expect(result.ciLow).toBeNull();
+    expect(result.ciHigh).toBeNull();
+    expect(result.standardError).toBeNull();
+  });
+
   it("computes the unbiased sample variance for mean metrics", () => {
     // Sample [3, 4, 5]: sum = 12, sum of squares = 50, mean = 4, s² = 1.
     expect(

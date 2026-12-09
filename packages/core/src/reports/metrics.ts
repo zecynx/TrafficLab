@@ -191,7 +191,10 @@ function confidenceInterval(
     );
   }
 
-  if (!Number.isFinite(standardError)) return noInterval();
+  // A non-finite or zero unpooled SE cannot support an interval. The zero case
+  // (e.g. identical zero-event count rates, or 0%/100% rates) previously
+  // produced a misleading zero-width CI, so treat it as untestable instead.
+  if (!Number.isFinite(standardError) || standardError <= 0) return noInterval();
   const difference = variant.value - control.value;
   const ciLow = difference - Z_95 * standardError;
   const ciHigh = difference + Z_95 * standardError;

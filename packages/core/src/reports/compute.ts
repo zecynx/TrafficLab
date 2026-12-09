@@ -152,7 +152,7 @@ export class ReportNoMetricsError extends Error {
   }
 }
 
-interface LoadedMetric {
+export interface LoadedMetric {
   metricId: string;
   name: string;
   aggregation: MetricAggregation;
@@ -203,7 +203,7 @@ function isExposureMetric(metric: LoadedMetric): boolean {
  * tiebreak when `created_at` ties. No exposure metric → undefined, which yields
  * `available: false` downstream (unchanged).
  */
-function selectCanonicalExposureMetric(
+export function selectCanonicalExposureMetric(
   metrics: LoadedMetric[],
 ): LoadedMetric | undefined {
   let canonical: LoadedMetric | undefined;

@@ -41,6 +41,7 @@
     "./reports/analyze": "./src/reports/analyze.ts",
     "./reports/compute": "./src/reports/compute.ts",
     "./reports/data": "./src/reports/data.ts",
+    "./reports/slices": "./src/reports/slices.ts",
     "./demo/gate": "./src/demo/gate.ts",
     "./demo/seed": "./src/demo/seed.ts",
     "./links/orchestrate": "./src/links/orchestrate.ts",
