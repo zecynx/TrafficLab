@@ -1,3 +1,5 @@
+import { coreConfigFromEnv } from "../adapters/core-config";
+import { hashPassword, verifyPassword } from "../auth/crypto";
 import { createDb } from "../db/client";
 import { isDemoMode } from "../demo/gate";
 import { seedDemo } from "../demo/seed";
@@ -14,10 +16,13 @@ import type { Env } from "../env";
  * reset.
  */
 export async function handleDemoReset(env: Env): Promise<void> {
-  if (!isDemoMode(env)) return;
+  if (!isDemoMode(coreConfigFromEnv(env))) return;
 
   try {
-    await seedDemo(createDb(env));
+    await seedDemo(createDb(env), {
+      hash: hashPassword,
+      verify: verifyPassword,
+    });
     console.log("demo-reset: reseeded demo tenant");
   } catch (error) {
     console.error("demo-reset: reseed failed", {

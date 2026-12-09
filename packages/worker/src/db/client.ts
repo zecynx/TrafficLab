@@ -2,21 +2,22 @@ import type { SQLWrapper } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import {
   attachDatabaseOps,
-  type Database,
   type DatabaseOperations,
   type DrizzleDb as CoreDrizzleDb,
 } from "@trafficlab/core/db/database";
 import type { Env } from "../env";
 import * as schema from "./schema";
 
-export type DrizzleDb = DrizzleD1Database<typeof schema>;
-
 /**
- * D1 keeps its native query surface (including `batch`) while also exposing the
- * platform-neutral `Database` operations. Task 7 narrows this to `Database`
- * once every call site consumes the port.
+ * D1's native query surface (including `batch`/`run`/`all`) plus the
+ * platform-neutral `Database` operations. Keeping the intersection at the
+ * operations level (rather than `& Database`, whose `batch`/`run` overloads
+ * would shadow D1's) preserves D1 result types while still satisfying the
+ * `Database` port structurally. Task 7 narrows call sites to `Database`.
  */
-export type WorkerDatabase = Database & DrizzleDb;
+export type DrizzleDb = DrizzleD1Database<typeof schema> & DatabaseOperations;
+
+export type WorkerDatabase = DrizzleDb;
 
 export function createDb(env: Env): WorkerDatabase {
   const db = drizzle(env.DB, { schema });

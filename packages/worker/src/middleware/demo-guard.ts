@@ -1,4 +1,6 @@
 import { createMiddleware } from "hono/factory";
+import { coreConfigFromEnv } from "../adapters/core-config";
+import { createDb } from "../db/client";
 import { isDemoGuarded } from "../demo/gate";
 import type { AppEnv } from "./auth";
 
@@ -23,7 +25,12 @@ export const demoGuard = createMiddleware<AppEnv>(async (c, next) => {
   if (
     action !== undefined &&
     actor !== undefined &&
-    (await isDemoGuarded(c.env, actor, action))
+    (await isDemoGuarded(
+      coreConfigFromEnv(c.env),
+      createDb(c.env),
+      actor,
+      action,
+    ))
   ) {
     return c.json({ error: "demo_guarded" }, 403);
   }

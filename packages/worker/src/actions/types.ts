@@ -1,5 +1,5 @@
 import type { ZodType } from "zod";
-import type { DrizzleDb } from "../db/client";
+import type { WorkerDatabase } from "../db/client";
 import type { MembershipRole } from "../db/schema";
 
 /** Who is performing the action. */
@@ -20,7 +20,7 @@ export type Permission =
   | { kind: "role"; roles: MembershipRole[]; sessionOnly?: boolean };
 
 export interface ActionContext {
-  db: DrizzleDb;
+  db: WorkerDatabase;
   kv: KVNamespace;
   /** Producer for the `event-ingest` queue (event.ingest only, for now). */
   eventsQueue: Queue;

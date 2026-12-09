@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { ActionError, dispatchAction } from "../actions";
+import { coreConfigFromEnv } from "../adapters/core-config";
 import { createDb } from "../db/client";
 import { isDemoGuarded } from "../demo/gate";
 import { sanitizeError } from "../errors";
@@ -182,7 +183,14 @@ async function callTool(
     // accepted MCP credential, so without this a demo visitor could run
     // destructive tools through the transport. Throwing keeps the denial on
     // the existing domain-error envelope (`error: <code> (HTTP <status>)`).
-    if (await isDemoGuarded(c.env, actor, action.name)) {
+    if (
+      await isDemoGuarded(
+        coreConfigFromEnv(c.env),
+        createDb(c.env),
+        actor,
+        action.name,
+      )
+    ) {
       throw new ActionError(403, "demo_guarded");
     }
 

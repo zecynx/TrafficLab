@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { coreConfigFromEnv } from "../adapters/core-config";
 import { writeAuditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import { isDemoGuarded } from "../demo/gate";
@@ -36,7 +37,14 @@ tenantRoutes.get(
     const actor = c.get("actor");
     if (actor === undefined) return c.json({ error: "unauthorized" }, 401);
 
-    if (await isDemoGuarded(c.env, actor, "tenant.export")) {
+    if (
+      await isDemoGuarded(
+        coreConfigFromEnv(c.env),
+        createDb(c.env),
+        actor,
+        "tenant.export",
+      )
+    ) {
       return c.json({ error: "demo_guarded" }, 403);
     }
 

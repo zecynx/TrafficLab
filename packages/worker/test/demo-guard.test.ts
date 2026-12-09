@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { coreConfigFromEnv } from "../src/adapters/core-config";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import { auditLogs, memberships, tenants, users } from "../src/db/schema";
@@ -171,10 +172,14 @@ async function callTool(
 
 describe("isDemoMode", () => {
   it("is true only for the exact DEMO_MODE value", () => {
-    expect(isDemoMode(testEnv)).toBe(false);
-    expect(isDemoMode({ ...testEnv, DEMO_MODE: "1" } as Env)).toBe(false);
-    expect(isDemoMode({ ...testEnv, DEMO_MODE: "false" } as Env)).toBe(false);
-    expect(isDemoMode(demoEnv)).toBe(true);
+    expect(isDemoMode(coreConfigFromEnv(testEnv))).toBe(false);
+    expect(
+      isDemoMode(coreConfigFromEnv({ ...testEnv, DEMO_MODE: "1" } as Env)),
+    ).toBe(false);
+    expect(
+      isDemoMode(coreConfigFromEnv({ ...testEnv, DEMO_MODE: "false" } as Env)),
+    ).toBe(false);
+    expect(isDemoMode(coreConfigFromEnv(demoEnv))).toBe(true);
   });
 });
 

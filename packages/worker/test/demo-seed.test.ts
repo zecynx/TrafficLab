@@ -3,7 +3,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
-import { verifyPassword } from "../src/auth/crypto";
+import { hashPassword, verifyPassword } from "../src/auth/crypto";
 import { handleDemoReset } from "../src/cron/demo-reset";
 import { createDb } from "../src/db/client";
 import {
@@ -40,6 +40,7 @@ const eventsQueue = { send: async () => ({}) } as unknown as Queue;
 const actionBase = { db, kv: env.SESSIONS, eventsQueue };
 
 const DEMO_RESET_CRON = "17 3 * * *";
+const passwords = { hash: hashPassword, verify: verifyPassword };
 
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS!);
@@ -95,7 +96,7 @@ async function tableCounts() {
 
 describe("seedDemo", () => {
   it("seeds the pinned scenario: two layers, three experiments, the metric group", async () => {
-    await seedDemo(db);
+    await seedDemo(db, passwords);
 
     const tenantRows = await db
       .select()
@@ -206,7 +207,7 @@ describe("seedDemo", () => {
   });
 
   it("produces a live report with significant primary uplift and a rollout suggestion", async () => {
-    await seedDemo(db);
+    await seedDemo(db, passwords);
 
     const experimentRows = await demoExperiments();
     const running = experimentRows.find((row) => row.status === "running");
@@ -249,7 +250,7 @@ describe("seedDemo", () => {
   });
 
   it("persists one report snapshot per seeded experiment", async () => {
-    await seedDemo(db);
+    await seedDemo(db, passwords);
 
     const experimentRows = await demoExperiments();
     const snapshotRows = await db.select().from(reportSnapshots);
@@ -266,7 +267,7 @@ describe("seedDemo", () => {
 
 describe("handleDemoReset", () => {
   it("wipes visitor-created demo rows and reseeds idempotently", async () => {
-    await seedDemo(db);
+    await seedDemo(db, passwords);
     const countsBefore = await tableCounts();
 
     // A visitor creates their own layer and experiment inside the demo tenant.
@@ -347,7 +348,7 @@ describe("handleDemoReset", () => {
       createdBy: "user-b",
     });
 
-    await seedDemo(db);
+    await seedDemo(db, passwords);
     await handleDemoReset(demoEnv);
 
     expect(

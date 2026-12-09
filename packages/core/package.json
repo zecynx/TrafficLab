@@ -23,7 +23,18 @@
     "./errors": "./src/errors.ts",
     "./validation": "./src/validation.ts",
     "./auth": "./src/auth/index.ts",
-    "./auth/tokens": "./src/auth/tokens.ts"
+    "./auth/tokens": "./src/auth/tokens.ts",
+    "./audit/log": "./src/audit/log.ts",
+    "./domain/trust": "./src/domain/trust.ts",
+    "./reports/analyze": "./src/reports/analyze.ts",
+    "./reports/compute": "./src/reports/compute.ts",
+    "./reports/data": "./src/reports/data.ts",
+    "./demo/gate": "./src/demo/gate.ts",
+    "./demo/seed": "./src/demo/seed.ts",
+    "./links/orchestrate": "./src/links/orchestrate.ts",
+    "./links/qj-client": "./src/links/qj-client.ts",
+    "./export/tar": "./src/export/tar.ts",
+    "./export/tenant-export": "./src/export/tenant-export.ts"
   },
   "scripts": {
     "test": "vitest run",

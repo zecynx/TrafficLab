@@ -1,5 +1,5 @@
 import { writeAuditLog } from "../audit/log";
-import type { DrizzleDb } from "../db/client";
+import type { WorkerDatabase } from "../db/client";
 import { resolveTrust } from "../domain/trust";
 import { getAction } from "./registry";
 import { ActionError, type ActionContext, type Actor } from "./types";
@@ -34,7 +34,7 @@ function redact(value: unknown): unknown {
  * never lost to the Workers runtime terminating an un-awaited promise.
  */
 export async function dispatchAction(
-  base: { db: DrizzleDb; kv: KVNamespace; eventsQueue: Queue },
+  base: { db: WorkerDatabase; kv: KVNamespace; eventsQueue: Queue },
   actor: Actor,
   name: string,
   rawInput: unknown,

@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { coreConfigFromEnv } from "../adapters/core-config";
+import { hashPassword, verifyPassword } from "../auth/crypto";
 import { createDb } from "../db/client";
 import { DEMO_RESET_CRON, isDemoMode } from "../demo/gate";
 import { seedDemo } from "../demo/seed";
@@ -16,12 +18,14 @@ import type { AppEnv } from "../middleware/auth";
 export const demoRoutes = new Hono<AppEnv>();
 
 demoRoutes.get("/status", (c) => {
-  if (!isDemoMode(c.env)) return c.json({ demo: false });
+  if (!isDemoMode(coreConfigFromEnv(c.env))) return c.json({ demo: false });
   return c.json({ demo: true, resetCron: DEMO_RESET_CRON });
 });
 
 demoRoutes.post("/reset", async (c) => {
-  if (!isDemoMode(c.env)) return c.json({ error: "not_found" }, 404);
+  if (!isDemoMode(coreConfigFromEnv(c.env))) {
+    return c.json({ error: "not_found" }, 404);
+  }
   if (!c.env.DEMO_RESET_TOKEN) {
     return c.json({ error: "demo_reset_not_configured" }, 503);
   }
@@ -29,6 +33,9 @@ demoRoutes.post("/reset", async (c) => {
     return c.json({ error: "unauthorized" }, 401);
   }
 
-  await seedDemo(createDb(c.env));
+  await seedDemo(createDb(c.env), {
+    hash: hashPassword,
+    verify: verifyPassword,
+  });
   return c.json({ ok: true });
 });
