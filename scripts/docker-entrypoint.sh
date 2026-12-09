@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 
-exec node dist/server.mjs
+exec node dist/server.mjs "$@"

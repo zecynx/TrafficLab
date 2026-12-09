@@ -10,17 +10,18 @@ node_modules
 .superpowers
 .worktrees
 
-# Secrets and local env files never enter the build context.
-.dev.vars*
-.env*
-!.env.example
+# Secrets and local env files never enter the build context. Packages keep their
+# secrets in nested paths (e.g. packages/worker/.dev.vars), so match at any depth.
+**/.dev.vars*
+**/.env*
+!**/.env.example
 
 # Local runtime state, tests, docs and non-build assets.
 data
 .tmp-data
-coverage
+**/coverage
 **/*.log
-.DS_Store
+**/.DS_Store
 docs
 contracts
 bucketing-vectors
