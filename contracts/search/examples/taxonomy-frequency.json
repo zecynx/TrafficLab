@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "frequency_v1",
+  "kind": "frequency",
+  "taxonomy_version": 1,
+  "status": "frozen",
+  "source": "TrafficLab query frequency taxonomy (2026-12); unknown is represented by omission, not by a numeric bucket",
+  "definition": {
+    "buckets": [
+      {
+        "bucket": "head",
+        "min_share": 0,
+        "max_share": 0.05
+      },
+      {
+        "bucket": "torso",
+        "min_share": 0.05,
+        "max_share": 0.3
+      },
+      {
+        "bucket": "tail",
+        "min_share": 0.3,
+        "max_share": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "category_v1",
+  "kind": "category",
+  "taxonomy_version": 1,
+  "status": "frozen",
+  "source": "TrafficLab search category tree (2026-12)",
+  "definition": {
+    "nodes": [
+      {
+        "id": "all",
+        "label": "All categories",
+        "level": 0
+      },
+      {
+        "id": "digital",
+        "parent_id": "all",
+        "label": "Digital",
+        "level": 1
+      },
+      {
+        "id": "apparel",
+        "parent_id": "all",
+        "label": "Apparel",
+        "level": 1
+      },
+      {
+        "id": "digital_audio",
+        "parent_id": "digital",
+        "label": "Audio",
+        "level": 2
+      },
+      {
+        "id": "digital_wearables",
+        "parent_id": "digital",
+        "label": "Wearables",
+        "level": 2
+      },
+      {
+        "id": "apparel_shoes",
+        "parent_id": "apparel",
+        "label": "Shoes",
+        "level": 2
+      }
+    ]
+  }
+}

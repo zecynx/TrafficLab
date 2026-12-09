@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "key": "frequency_bucket",
+  "label": "Query frequency bucket",
+  "kind": "numeric_bucket",
+  "source": "derived",
+  "cardinality": "low",
+  "status": "active",
+  "taxonomy_ref": {
+    "id": "frequency_v1",
+    "version": 1
+  },
+  "description": "Head/torso/tail split of query frequency. An unknown frequency is represented by omitting the bucket, never by a numeric bucket."
+}

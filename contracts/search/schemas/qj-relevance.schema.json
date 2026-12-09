@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "QJ relevance paired replay",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "experiment_id",
+    "batch",
+    "query_set_id",
+    "query_set_version",
+    "frozen_query_count",
+    "paired",
+    "mode",
+    "per_query_available",
+    "runs",
+    "relevance_coverage",
+    "online_coverage",
+    "verdict",
+    "decision_impact"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "experiment_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "batch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "query_set_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "query_set_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "frozen_query_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "paired": {
+      "type": "boolean"
+    },
+    "mode": {
+      "enum": ["diagnostic", "guardrail"]
+    },
+    "threshold": {
+      "type": "number",
+      "maximum": 0
+    },
+    "min_coverage": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "per_query_available": {
+      "type": "boolean"
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "variant_key",
+          "is_control",
+          "qj_round_id",
+          "judged_queries",
+          "metrics"
+        ],
+        "properties": {
+          "variant_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "is_control": {
+            "type": "boolean"
+          },
+          "qj_round_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query_set_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query_set_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "judged_queries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ndcg"],
+            "properties": {
+              "ndcg": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["10"],
+                "properties": {
+                  "10": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              },
+              "by_category": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["category_id", "ndcg", "n"],
+                  "properties": {
+                    "category_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "ndcg": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "n": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "by_intent": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["intent_type", "ndcg", "n"],
+                  "properties": {
+                    "intent_type": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "ndcg": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "n": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "by_frequency": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["frequency_bucket", "ndcg", "n"],
+                  "properties": {
+                    "frequency_bucket": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "ndcg": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "n": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "relevance_coverage": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "online_coverage": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "verdict": {
+      "enum": ["improved", "unchanged", "regressed", "insufficient_data"]
+    },
+    "decision_impact": {
+      "enum": ["none", "investigate_relevance"]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "request_id": "req_01J8Z3K4M5N6P7Q8R9S0T1V2W3",
+  "unit_id": "query_3817285cdea2134f",
+  "unit_type": "query",
+  "query": "蓝牙耳机",
+  "query_hash": "3817285cdea2134fcb8a679e1fad16a69a622ec53e2e9b1e35fd578eecba2c5c",
+  "category_id": "digital",
+  "intent_types": ["target_finding"],
+  "frequency_bucket": "head",
+  "device": "mobile",
+  "market": "CN",
+  "locale": "zh-CN",
+  "app_version": "2.4.0",
+  "experiment_id": "exp_search_v1",
+  "variant_key": "treatment",
+  "config_version": 1,
+  "eligible": true,
+  "assigned": true,
+  "triggered": true,
+  "ts": 1765000000000
+}

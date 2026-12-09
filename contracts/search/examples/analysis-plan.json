@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "analysis_plan_version": 1,
+  "experiment_id": "exp_search_v1",
+  "status": "approved",
+  "primary_metric_id": "search_conversion",
+  "guardrail_metric_ids": ["latency_p95"],
+  "secondary_metric_ids": ["search_ctr"],
+  "analysis_unit": "query",
+  "confirmatory_slices": [
+    { "dimension": "query_set" },
+    { "dimension": "category_l1" },
+    { "dimension": "intent_type" }
+  ],
+  "exploratory_slices": [
+    { "dimension": "device" },
+    { "dimension": "market" }
+  ],
+  "alpha": 0.05,
+  "power": 0.8,
+  "mde": 0.01,
+  "sample_size": 10000,
+  "duration_days": 14,
+  "stopping_rule": "fixed",
+  "multiple_testing": "holm",
+  "weighting": "query",
+  "triggered_analysis": "both",
+  "holdout": { "mode": "random" },
+  "qj_relevance_plan": {
+    "query_set_id": "qs_head_2026_12",
+    "mode": "guardrail",
+    "metrics": ["ndcg@10", "by_category", "by_intent", "by_frequency"],
+    "threshold": -0.02,
+    "min_coverage": 0.9
+  },
+  "approved_by": "demo",
+  "approved_at": "2026-12-09T02:30:00Z"
+}
