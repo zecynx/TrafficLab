@@ -8,6 +8,16 @@ import {
 } from "../bucketing/resolve";
 import type { Database } from "../db/database";
 import {
+  ALL_DIMENSION_SET_ID,
+  dimensionSetId,
+  ensureAllDimensionSet,
+  ensureDimensionSets,
+  extractDimensionValues,
+  writeRollupFacts,
+  type DimensionValues,
+  type RollupFactContribution,
+} from "../dimensions";
+import {
   eventWebhooks,
   experimentMetrics,
   experiments,
@@ -469,7 +479,50 @@ async function processMessage(
   const experimentsById = await loadExperiments(db, experimentIds);
 
   const contributions = new Map<string, Contribution>();
+  const factContributions = new Map<string, RollupFactContribution>();
+  const dimensionValuesToEnsure: DimensionValues[] = [];
   const eventsByTenant = new Map<string, EventInput[]>();
+
+  const addFact = (
+    experimentId: string,
+    variantKey: string,
+    metricId: string,
+    day: string,
+    dimensionSetIdKey: string,
+    numerator: number,
+    denominator: number,
+    sumSquares: number,
+    triggered: boolean,
+  ): void => {
+    const key = `${experimentId}\u0000${variantKey}\u0000${metricId}\u0000${day}\u0000${INGEST_SOURCE}\u0000${dimensionSetIdKey}`;
+    const eventCount = 1;
+    const exposureCount = denominator > 0 ? 1 : 0;
+    const triggeredCount = triggered ? 1 : 0;
+    const current = factContributions.get(key);
+    if (current === undefined) {
+      factContributions.set(key, {
+        experimentId,
+        variantKey,
+        metricId,
+        day,
+        source: INGEST_SOURCE,
+        dimensionSetId: dimensionSetIdKey,
+        numerator,
+        denominator,
+        sumSquares,
+        eventCount,
+        exposureCount,
+        triggeredCount,
+      });
+      return;
+    }
+    current.numerator += numerator;
+    current.denominator += denominator;
+    current.sumSquares += sumSquares;
+    current.eventCount += eventCount;
+    current.exposureCount += exposureCount;
+    current.triggeredCount += triggeredCount;
+  };
 
   const addContribution = (
     experimentId: string,
@@ -479,6 +532,8 @@ async function processMessage(
     numerator: number,
     denominator: number,
     sumSquares: number,
+    triggered: boolean,
+    eventDimensionSetId: string,
   ): void => {
     const key = `${experimentId}\u0000${variantKey}\u0000${metricId}\u0000${day}`;
     const current = contributions.get(key);
@@ -492,11 +547,28 @@ async function processMessage(
         denominator,
         sumSquares,
       });
-      return;
+    } else {
+      current.numerator += numerator;
+      current.denominator += denominator;
+      current.sumSquares += sumSquares;
     }
-    current.numerator += numerator;
-    current.denominator += denominator;
-    current.sumSquares += sumSquares;
+
+    // Mirror every rollup contribution into the overall slice and the event's
+    // dimension slice. Counters are per contribution, so a skipped metric
+    // (the caller's `continue`) never reaches either map.
+    for (const dimensionSet of [ALL_DIMENSION_SET_ID, eventDimensionSetId]) {
+      addFact(
+        experimentId,
+        variantKey,
+        metricId,
+        day,
+        dimensionSet,
+        numerator,
+        denominator,
+        sumSquares,
+        triggered,
+      );
+    }
   };
 
   for (const event of events) {
@@ -541,6 +613,15 @@ async function processMessage(
       continue;
     }
 
+    // Once per event, not once per metric: the dimension tuple and its hash
+    // are shared by every contribution this event produces.
+    const dimensionValues = extractDimensionValues({
+      context: event.context,
+      props: event.props,
+    });
+    const eventDimensionSetId = await dimensionSetId(dimensionValues);
+    const triggered = event.context?.triggered === true;
+
     let contributed = false;
 
     for (const metric of experiment.metrics) {
@@ -557,6 +638,8 @@ async function processMessage(
           value,
           1,
           value * value,
+          triggered,
+          eventDimensionSetId,
         );
         contributed = true;
         continue;
@@ -578,18 +661,27 @@ async function processMessage(
         numeratorEvent ? 1 : 0,
         denominatorEvent ? 1 : 0,
         0,
+        triggered,
+        eventDimensionSetId,
       );
       contributed = true;
     }
 
     if (contributed) {
       stats.aggregated += 1;
+      dimensionValuesToEnsure.push(dimensionValues);
     } else {
       stats.skipped += 1;
     }
   }
 
   await writeRollups(db, contributions);
+
+  if (factContributions.size > 0) {
+    await ensureAllDimensionSet(db);
+    await ensureDimensionSets(db, dimensionValuesToEnsure);
+    await writeRollupFacts(db, [...factContributions.values()], "add");
+  }
 
   // Task 7 delivers raw events per tenant; the empty hook must never be able
   // to affect the rollups above.

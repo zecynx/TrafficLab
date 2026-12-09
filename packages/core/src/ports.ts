@@ -32,6 +32,8 @@ export interface EventInput {
   event_name: string;
   ts: number;
   props?: Record<string, unknown>;
+  /** Request context carrying the Phase 1 dimension values. */
+  context?: EventContext;
 }
 
 /**

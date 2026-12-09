@@ -7,6 +7,11 @@ import {
   metricDefinitions,
   rollups,
 } from "../db/schema";
+import {
+  ALL_DIMENSION_SET_ID,
+  ensureAllDimensionSet,
+  writeRollupFacts,
+} from "../dimensions";
 import type { EventIngestMessage, EventInput } from "../ports";
 import { defineAction, type Permission } from "./types";
 
@@ -117,6 +122,7 @@ function validateEvent(value: unknown): RowValidation {
     event_name,
     ts,
     props,
+    context,
   } = value;
 
   if (!isNonEmptyString(unit_id)) {
@@ -148,6 +154,9 @@ function validateEvent(value: unknown): RowValidation {
   if (props !== undefined && !isPlainObject(props)) {
     return { ok: false, reason: "invalid_props" };
   }
+  if (context !== undefined && !isPlainObject(context)) {
+    return { ok: false, reason: "invalid_context" };
+  }
 
   // Rebuild from known fields only so unknown keys never reach the consumer.
   return {
@@ -161,6 +170,7 @@ function validateEvent(value: unknown): RowValidation {
       event_name,
       ts,
       ...(props === undefined ? {} : { props }),
+      ...(context === undefined ? {} : { context }),
     },
   };
 }
@@ -524,6 +534,32 @@ export const backfillEvents = defineAction<BackfillInput, BackfillResult>({
       `backfill:${input.batch_id}`,
       [...contributions.values()],
     );
+
+    // Backfill carries no dimensions: mirror the rows into the reserved
+    // `__all__` slice only, with zeroed counters, so it is excluded from
+    // per-dimension values and from the missing-dimension rate.
+    if (contributions.size > 0) {
+      await ensureAllDimensionSet(ctx.db);
+      const source = `backfill:${input.batch_id}`;
+      await writeRollupFacts(
+        ctx.db,
+        [...contributions.values()].map((row) => ({
+          experimentId: row.experiment_id,
+          variantKey: row.variant_key,
+          metricId: row.metric_id,
+          day: row.day,
+          source,
+          dimensionSetId: ALL_DIMENSION_SET_ID,
+          numerator: row.numerator,
+          denominator: row.denominator,
+          sumSquares: row.sum_squares ?? 0,
+          eventCount: 0,
+          exposureCount: 0,
+          triggeredCount: 0,
+        })),
+        "overwrite",
+      );
+    }
 
     return {
       written: contributions.size,
