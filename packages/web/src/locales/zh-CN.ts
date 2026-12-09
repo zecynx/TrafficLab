@@ -17,7 +17,7 @@ export default {
     login: "登录",
     userMenu: "用户菜单",
     accountSettings: "账号设置",
-    demoBanner: "演示实例 · 每日 03:17 UTC 重置",
+    demoBanner: "演示实例 · 数据随部署重置",
     nav: {
       overview: "概览",
       layers: "分层管理",
