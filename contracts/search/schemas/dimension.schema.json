@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Search experiment dimension",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "key",
+    "label",
+    "kind",
+    "source",
+    "cardinality",
+    "status"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": ["categorical", "numeric_bucket", "boolean", "time_bucket"]
+    },
+    "source": {
+      "enum": ["event_prop", "request_context", "unit_attribute", "derived"]
+    },
+    "cardinality": {
+      "enum": ["low", "medium", "high"]
+    },
+    "status": {
+      "enum": ["active", "deprecated"]
+    },
+    "taxonomy_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "description": {
+      "type": "string"
+    }
+  }
+}

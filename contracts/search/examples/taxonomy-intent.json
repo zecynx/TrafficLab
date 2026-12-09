@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "intent_v1",
+  "kind": "intent",
+  "taxonomy_version": 1,
+  "status": "frozen",
+  "source": "TrafficLab search intent taxonomy (2026-12)",
+  "definition": {
+    "codes": [
+      {
+        "code": "target_finding",
+        "label": "Target finding",
+        "description": "User knows the item, brand, or category they want."
+      },
+      {
+        "code": "exploration",
+        "label": "Exploration",
+        "description": "User browses without a specific target in mind."
+      },
+      {
+        "code": "comparison",
+        "label": "Comparison",
+        "description": "User compares two or more candidates before choosing."
+      }
+    ]
+  }
+}
