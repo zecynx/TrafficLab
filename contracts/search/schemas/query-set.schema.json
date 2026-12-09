@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Search experiment query set",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "name",
+    "source",
+    "status",
+    "query_set_version",
+    "query_count",
+    "taxonomy_versions",
+    "holdout"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "enum": ["manual", "qj", "import"]
+    },
+    "status": {
+      "enum": ["draft", "frozen", "archived"]
+    },
+    "query_set_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "query_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "taxonomy_versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "intent": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "frequency": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "holdout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "enum": ["none", "random", "long_tail"]
+        },
+        "size": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "seed": {
+          "type": "string"
+        },
+        "waived": {
+          "type": "boolean"
+        }
+      }
+    },
+    "frozen_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "created_by": {
+      "type": "string"
+    }
+  }
+}

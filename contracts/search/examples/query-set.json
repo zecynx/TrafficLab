@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "query_set_search_core_v1",
+  "name": "Search core query set",
+  "source": "manual",
+  "status": "frozen",
+  "query_set_version": 1,
+  "query_count": 6,
+  "taxonomy_versions": {
+    "category": 1,
+    "intent": 1,
+    "frequency": 1
+  },
+  "holdout": {
+    "mode": "random",
+    "size": 0.1,
+    "seed": "holdout-v1"
+  },
+  "frozen_at": "2026-12-09T02:30:00Z",
+  "created_by": "search-experiment-phase0"
+}

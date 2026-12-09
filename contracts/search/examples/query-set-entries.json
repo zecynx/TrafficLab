@@ -1,0 +1,75 @@
+[
+  {
+    "version": 1,
+    "query_hash": "bcefded7650a20e78887b20d19c8e364f318ff00d7afa0dc26e2b4d45bc1714c",
+    "query_text": "wireless earbuds",
+    "category_id": "digital",
+    "intent_types": ["target_finding"],
+    "intent_confidence": 0.95,
+    "frequency_bucket": "head",
+    "branded": false,
+    "weight": 1,
+    "attributes": {
+      "locale": "en-US"
+    }
+  },
+  {
+    "version": 1,
+    "query_hash": "3817285cdea2134fcb8a679e1fad16a69a622ec53e2e9b1e35fd578eecba2c5c",
+    "query_text": "蓝牙耳机",
+    "category_id": "digital",
+    "intent_types": ["target_finding"],
+    "intent_confidence": 0.92,
+    "frequency_bucket": "head",
+    "branded": false,
+    "weight": 1,
+    "attributes": {
+      "locale": "zh-CN"
+    }
+  },
+  {
+    "version": 1,
+    "query_hash": "4c6b1e7e1c603ecab74b3dbe91e49d91f931d5570bacc7a6a4c8398eb8338148",
+    "query_text": "noise cancelling headphones for commuting",
+    "category_id": "digital",
+    "intent_types": ["exploration"],
+    "intent_confidence": 0.78,
+    "frequency_bucket": "torso",
+    "branded": false,
+    "weight": 0.5
+  },
+  {
+    "version": 1,
+    "query_hash": "cd90d175c1ec9d4470474b70779a38817335e1fb5db644d4a950d4d8b0eaaf93",
+    "query_text": "linen summer dress",
+    "category_id": "apparel",
+    "intent_types": ["target_finding"],
+    "intent_confidence": 0.88,
+    "frequency_bucket": "torso",
+    "branded": false
+  },
+  {
+    "version": 1,
+    "query_hash": "dcaa28f52210eaccad1450824d4c764793d0bbe23558859a55ce9cb324cb8b51",
+    "query_text": "nike air max 90",
+    "category_id": "apparel",
+    "intent_types": ["target_finding"],
+    "intent_confidence": 0.97,
+    "frequency_bucket": "tail",
+    "branded": true
+  },
+  {
+    "version": 1,
+    "query_hash": "177dc41a9381ec55dd756f3524d52e31e058b1bd64f21464df9bf313f1ffcc4f",
+    "query_text": "复古牛仔外套穿搭",
+    "category_id": "apparel",
+    "intent_types": ["exploration"],
+    "intent_confidence": 0.74,
+    "frequency_bucket": "tail",
+    "branded": false,
+    "weight": 0.5,
+    "attributes": {
+      "locale": "zh-CN"
+    }
+  }
+]
