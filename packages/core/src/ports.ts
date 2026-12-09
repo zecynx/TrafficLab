@@ -22,11 +22,28 @@ export interface JobQueue<T> {
   sendBatch(messages: { body: T }[]): Promise<void>;
 }
 
+/** One raw product event, shared by the action layer and queue consumer. */
+export interface EventInput {
+  unit_id: string;
+  experiment_id: string;
+  variant_id?: string;
+  config_version?: number;
+  event_id?: string;
+  event_name: string;
+  ts: number;
+  props?: Record<string, unknown>;
+}
+
+/** One `event-ingest` queue message carries the whole request's valid rows. */
+export interface EventIngestMessage {
+  events: EventInput[];
+}
+
 /** Everything the platform-neutral domain layer needs from its host. */
 export interface Services {
   db: Database;
   sessions: SessionStore;
-  eventsQueue: JobQueue<unknown>;
+  eventsQueue: JobQueue<EventIngestMessage>;
   passwords: PasswordHasher;
   config: CoreConfig;
 }

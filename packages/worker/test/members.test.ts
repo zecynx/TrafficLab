@@ -8,6 +8,7 @@ import {
   type Actor,
 } from "../src/actions";
 import { createDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   memberships,
@@ -439,11 +440,7 @@ describe("member actions via HTTP bridge", () => {
       role: "tenant_admin",
       authMethod: "session",
     });
-    const base = {
-      db,
-      kv: testEnv.SESSIONS,
-      eventsQueue: {} as Queue,
-    };
+    const base = actionBase(db, {} as Queue);
 
     const results = await Promise.allSettled([
       dispatchAction(base, actor(self!.id), "member.disable", {
@@ -690,11 +687,7 @@ describe("member.update", () => {
       role: "tenant_admin",
       authMethod: "session",
     });
-    const base = {
-      db,
-      kv: testEnv.SESSIONS,
-      eventsQueue: {} as Queue,
-    };
+    const base = actionBase(db, {} as Queue);
 
     const results = await Promise.allSettled([
       dispatchAction(base, actor(self!.id), "member.update", {

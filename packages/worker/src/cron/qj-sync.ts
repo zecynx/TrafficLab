@@ -233,6 +233,7 @@ async function confirmRating(
  */
 async function resolveTokens(
   db: DrizzleDb,
+  credentialKey: string,
   rows: ActiveRound[],
 ): Promise<
   | { kind: "ok"; tokens: Map<string, string>; errors: Map<string, string> }
@@ -252,7 +253,12 @@ async function resolveTokens(
   const errors = new Map<string, string>();
   for (const [key, link] of links) {
     try {
-      const token = await resolveLinkToken(db, link.linkId, link.tenantId);
+      const token = await resolveLinkToken(
+        db,
+        link.linkId,
+        credentialKey,
+        link.tenantId,
+      );
       if (token === null) {
         errors.set(key, "QueryJudge link has no token");
       } else {
@@ -400,7 +406,7 @@ export async function handleQjSync(env: Env): Promise<void> {
       return;
     }
 
-    const resolved = await resolveTokens(db, rows);
+    const resolved = await resolveTokens(db, env.CREDENTIAL_KEY ?? "", rows);
     if (resolved.kind === "skip_sweep") {
       console.log(`qj-sync: ${resolved.reason}`);
       return;

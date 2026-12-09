@@ -6,6 +6,7 @@ import { createSession } from "../src/auth/session";
 import { qjFail as qjFailAction } from "../src/actions/experiment-link";
 import type { ActionContext } from "../src/actions/types";
 import { createDb } from "../src/db/client";
+import { makeActionContext } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -170,18 +171,13 @@ async function adminContext(): Promise<ActionContext> {
   if (tenant === undefined || user === undefined) {
     throw new Error("register must create a tenant and user");
   }
-  return {
-    db,
-    kv: testEnv.SESSIONS,
-    eventsQueue: {} as Queue,
-    actor: {
-      type: "user",
-      userId: user.id,
-      tenantId: tenant.id,
-      role: "tenant_admin",
-      authMethod: "session",
-    },
-  };
+  return makeActionContext(db, {
+    type: "user",
+    userId: user.id,
+    tenantId: tenant.id,
+    role: "tenant_admin",
+    authMethod: "session",
+  });
 }
 
 interface QjStubOptions {

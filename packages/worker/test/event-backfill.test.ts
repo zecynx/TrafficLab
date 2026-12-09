@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
 import { createDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -161,7 +162,7 @@ function makeRow(overrides: Partial<BackfillRow> = {}): BackfillRow {
 
 function dispatchBackfill(actor: Actor, input: unknown): Promise<unknown> {
   return dispatchAction(
-    { db, kv: testEnv.SESSIONS, eventsQueue: mockQueue() },
+    actionBase(db, mockQueue()),
     actor,
     "event.backfill",
     input,

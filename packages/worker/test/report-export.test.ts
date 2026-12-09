@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchAction, getAction, type Actor } from "../src/actions";
 import { createDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -32,7 +33,7 @@ import type {
 const testEnv = env as unknown as Env;
 const db = createDb(testEnv);
 const eventsQueue = { send: async () => ({}) } as unknown as Queue;
-const base = { db, kv: env.SESSIONS, eventsQueue };
+const base = actionBase(db, eventsQueue);
 
 const DAY = "2024-01-15";
 

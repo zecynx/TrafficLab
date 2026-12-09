@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -229,7 +230,7 @@ describe("event.ingest", () => {
     ];
 
     const out = await dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+      actionBase(db, queue),
       actor,
       "event.ingest",
       { events },
@@ -260,7 +261,7 @@ describe("event.ingest", () => {
       );
 
       const out = (await dispatchAction(
-        { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+        actionBase(db, queue),
         actor,
         "event.ingest",
         { events },
@@ -289,7 +290,7 @@ describe("event.ingest", () => {
     ];
 
     const out = (await dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+      actionBase(db, queue),
       actor,
       "event.ingest",
       { events },
@@ -319,7 +320,7 @@ describe("event.ingest", () => {
 
     await expect(
       dispatchAction(
-        { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+        actionBase(db, queue),
         actor,
         "event.ingest",
         { events },
@@ -334,7 +335,7 @@ describe("event.ingest", () => {
 
     const { queue } = mockQueue();
     await dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+      actionBase(db, queue),
       actor,
       "event.ingest",
       { events: [makeEvent()] },

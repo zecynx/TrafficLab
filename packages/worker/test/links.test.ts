@@ -526,17 +526,21 @@ describe("resolveLinkToken", () => {
       id: string;
     };
 
-    expect(await resolveLinkToken(db, withToken)).toBe(TOKEN);
-    expect(await resolveLinkToken(db, withToken, tenantId)).toBe(TOKEN);
+    expect(await resolveLinkToken(db, withToken, HEX_KEY)).toBe(TOKEN);
+    expect(await resolveLinkToken(db, withToken, HEX_KEY, tenantId)).toBe(TOKEN);
     // A caller that supplies the wrong tenant gets nothing rather than another
     // tenant's plaintext.
-    expect(await resolveLinkToken(db, withToken, crypto.randomUUID())).toBeNull();
-    expect(await resolveLinkToken(db, withoutToken)).toBeNull();
-    expect(await resolveLinkToken(db, crypto.randomUUID())).toBeNull();
+    expect(
+      await resolveLinkToken(db, withToken, HEX_KEY, crypto.randomUUID()),
+    ).toBeNull();
+    expect(await resolveLinkToken(db, withoutToken, HEX_KEY)).toBeNull();
+    expect(
+      await resolveLinkToken(db, crypto.randomUUID(), HEX_KEY),
+    ).toBeNull();
 
     delete testEnv.CREDENTIAL_KEY;
-    await expect(resolveLinkToken(db, withToken)).rejects.toBeInstanceOf(
-      CredentialKeyMissingError,
-    );
+    await expect(
+      resolveLinkToken(db, withToken, testEnv.CREDENTIAL_KEY ?? ""),
+    ).rejects.toBeInstanceOf(CredentialKeyMissingError);
   });
 });

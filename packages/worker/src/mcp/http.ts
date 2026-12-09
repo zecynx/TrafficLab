@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { ActionError, dispatchAction } from "../actions";
+import { actionServicesFromEnv } from "../adapters/action-services";
 import { coreConfigFromEnv } from "../adapters/core-config";
 import { createDb } from "../db/client";
 import { isDemoGuarded } from "../demo/gate";
@@ -195,11 +196,7 @@ async function callTool(
     }
 
     const output = await dispatchAction(
-      {
-        db: createDb(c.env),
-        kv: c.env.SESSIONS,
-        eventsQueue: c.env.EVENTS_QUEUE,
-      },
+      actionServicesFromEnv(c.env),
       actor,
       action.name,
       args,

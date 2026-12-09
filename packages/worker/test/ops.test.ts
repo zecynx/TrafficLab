@@ -3,6 +3,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchAction, getAction, type Actor } from "../src/actions";
 import { createDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -21,7 +22,7 @@ import type { Env } from "../src/env";
 
 const db = createDb(env as unknown as Env);
 const eventsQueue = { send: async () => ({}) } as unknown as Queue;
-const base = { db, kv: env.SESSIONS, eventsQueue };
+const base = actionBase(db, eventsQueue);
 
 interface ConclusionDecision {
   type: "rollout" | "rollback" | "extend";

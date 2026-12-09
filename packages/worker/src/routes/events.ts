@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ActionError, dispatchAction } from "../actions";
-import { createDb } from "../db/client";
+import { actionServicesFromEnv } from "../adapters/action-services";
 import { requireAuth, type AppEnv } from "../middleware/auth";
 import { tenantScope } from "../middleware/tenant";
 
@@ -36,11 +36,7 @@ eventRoutes.post("/", requireAuth, tenantScope, async (c) => {
 
   try {
     const out = await dispatchAction(
-      {
-        db: createDb(c.env),
-        kv: c.env.SESSIONS,
-        eventsQueue: c.env.EVENTS_QUEUE,
-      },
+      actionServicesFromEnv(c.env),
       actor,
       "event.ingest",
       rawInput,

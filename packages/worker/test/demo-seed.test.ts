@@ -6,6 +6,7 @@ import { dispatchAction, type Actor } from "../src/actions";
 import { hashPassword, verifyPassword } from "../src/auth/crypto";
 import { handleDemoReset } from "../src/cron/demo-reset";
 import { createDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -37,7 +38,7 @@ const testEnv = env as unknown as Env;
 const demoEnv = { ...testEnv, DEMO_MODE: "true" } as Env;
 const db = createDb(testEnv);
 const eventsQueue = { send: async () => ({}) } as unknown as Queue;
-const actionBase = { db, kv: env.SESSIONS, eventsQueue };
+const base = actionBase(db, eventsQueue);
 
 const DEMO_RESET_CRON = "17 3 * * *";
 const passwords = { hash: hashPassword, verify: verifyPassword };
@@ -156,7 +157,7 @@ describe("seedDemo", () => {
 
     // The conclusion is visible through the operational overview too.
     const summary = (await dispatchAction(
-      actionBase,
+      base,
       demoActor(),
       "ops.summary",
       {},
@@ -214,7 +215,7 @@ describe("seedDemo", () => {
     expect(running).toBeDefined();
 
     const report = (await dispatchAction(
-      actionBase,
+      base,
       demoActor(),
       "report.get",
       { experiment_id: running!.id },

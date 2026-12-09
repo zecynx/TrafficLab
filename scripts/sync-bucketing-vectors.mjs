@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Generate the Worker-side bucketing vector module from the frozen published
- * JSON artifact.
+ * Generate the platform-neutral bucketing vector module from the frozen
+ * published JSON artifact.
  *
- * `bucketing-vectors/v1.json` is the cross-language contract; the Worker must
- * not fetch it at runtime (the Workers test/runtime filesystem is read-only and
- * the bundle ships as a module), so this script inlines it as a typed const.
- * Output is deterministic: same JSON in, same file out.
+ * `bucketing-vectors/v1.json` is the cross-language contract; the runtime must
+ * not read it from disk at runtime (the Workers test/runtime filesystem is
+ * read-only and the bundle ships as a module), so this script inlines it as a
+ * typed const. Output is deterministic: same JSON in, same file out.
  *
  * CI runs this and asserts `git diff --exit-code` on the generated file, so a
  * change to the vectors must be committed together with the regenerated module.
@@ -20,7 +20,7 @@ const inputPath = path.join(repoRoot, "bucketing-vectors", "v1.json");
 const outputPath = path.join(
   repoRoot,
   "packages",
-  "worker",
+  "core",
   "src",
   "bucketing",
   "vectors.ts",

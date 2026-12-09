@@ -9,6 +9,7 @@ import {
 } from "../src/actions/experiment";
 import type { ActionContext } from "../src/actions/types";
 import { createDb, type DrizzleDb } from "../src/db/client";
+import { makeActionContext } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -161,18 +162,13 @@ function actionContext(
   tenantId: string,
   userId: string,
 ): ActionContext {
-  return {
-    db: database,
-    kv: {} as KVNamespace,
-    eventsQueue: {} as Queue,
-    actor: {
-      type: "user",
-      userId,
-      tenantId,
-      role: "tenant_admin",
-      authMethod: "session",
-    },
-  };
+  return makeActionContext(database, {
+    type: "user",
+    userId,
+    tenantId,
+    role: "tenant_admin",
+    authMethod: "session",
+  });
 }
 
 /**

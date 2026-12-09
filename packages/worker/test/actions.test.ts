@@ -9,12 +9,13 @@ import {
   type Actor,
 } from "../src/actions";
 import { createDb, type DrizzleDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import { auditLogs } from "../src/db/schema";
 
 const db = createDb(env as unknown as import("../src/env").Env);
 // dispatchAction requires the event queue binding even for unrelated actions.
 const eventsQueue = { send: async () => ({}) } as unknown as Queue;
-const base = { db, kv: env.SESSIONS, eventsQueue };
+const base = actionBase(db, eventsQueue);
 
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS!);
@@ -142,7 +143,7 @@ describe("dispatchAction", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const out = await dispatchAction(
-        { db: failingDb, kv: env.SESSIONS, eventsQueue },
+        actionBase(failingDb, eventsQueue),
         adminActor,
         "echo.admin",
         { note: "x" },

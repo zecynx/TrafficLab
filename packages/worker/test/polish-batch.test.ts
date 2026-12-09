@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
 import { createDb, type DrizzleDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
@@ -222,7 +223,7 @@ describe("event.ingest queue size guard", () => {
 
     const { queue, send } = mockQueue();
     const out = (await dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+      actionBase(db, queue),
       actor,
       "event.ingest",
       { events },
@@ -257,7 +258,7 @@ describe("event.ingest queue size guard", () => {
 
     const { queue, send } = mockQueue();
     const out = (await dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue: queue },
+      actionBase(db, queue),
       actor,
       "event.ingest",
       { events },
@@ -288,7 +289,7 @@ describe("event.ingest queue size guard", () => {
 
     const exactQueue = mockQueue();
     const exactOut = (await dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue: exactQueue.queue },
+      actionBase(db, exactQueue.queue),
       actor,
       "event.ingest",
       { events: [exact] },
@@ -307,7 +308,7 @@ describe("event.ingest queue size guard", () => {
 
     const overQueue = mockQueue();
     const overOut = (await dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue: overQueue.queue },
+      actionBase(db, overQueue.queue),
       actor,
       "event.ingest",
       { events: [over] },
@@ -344,7 +345,7 @@ describe("link.qjFail", () => {
     experimentId: string,
   ): Promise<unknown> {
     return dispatchAction(
-      { db, kv: testEnv.SESSIONS, eventsQueue },
+      actionBase(db, eventsQueue),
       actor,
       "link.qjFail",
       { experiment_id: experimentId },
@@ -453,7 +454,7 @@ describe("experiment.qj.configure atomicity", () => {
   ): Promise<unknown> {
     const { queue } = mockQueue();
     return dispatchAction(
-      { db: database, kv: testEnv.SESSIONS, eventsQueue: queue },
+      actionBase(database, queue),
       actor,
       "experiment.qj.configure",
       { experiment_id: experimentId, enabled: true, ...body },

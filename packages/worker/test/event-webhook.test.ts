@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vite
 import { dispatchAction, type Actor } from "../src/actions";
 import type { EventInput, EventIngestMessage } from "../src/actions/event";
 import { createDb } from "../src/db/client";
+import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   eventDedup,
@@ -38,7 +39,7 @@ function mockQueue(): Queue {
 }
 
 function base() {
-  return { db, kv: testEnv.SESSIONS, eventsQueue: mockQueue() };
+  return actionBase(db, mockQueue());
 }
 
 async function seedActor(
