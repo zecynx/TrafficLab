@@ -177,12 +177,15 @@ authRoutes.post("/register", zValidator("json", registerSchema), async (c) => {
     tenantId: result.tenantId,
     sessionVersion: 0,
   });
-  c.header("Set-Cookie", buildSessionCookie(token));
+  c.header(
+    "Set-Cookie",
+    buildSessionCookie(token, services(c).config.secureCookies),
+  );
   return c.json({ ok: true });
 });
 
 authRoutes.post("/login", zValidator("json", loginSchema), async (c) => {
-  const { db, passwords } = services(c);
+  const { db, passwords, config } = services(c);
   const { email, password } = c.req.valid("json");
 
   const [user] = await db
@@ -214,7 +217,7 @@ authRoutes.post("/login", zValidator("json", loginSchema), async (c) => {
     tenantId: membership.tenantId,
     sessionVersion: user.sessionVersion,
   });
-  c.header("Set-Cookie", buildSessionCookie(token));
+  c.header("Set-Cookie", buildSessionCookie(token, config.secureCookies));
   return c.json({ ok: true });
 });
 
@@ -223,7 +226,10 @@ authRoutes.post("/logout", async (c) => {
   if (token !== undefined && token !== "") {
     await destroySession(services(c).sessions, token);
   }
-  c.header("Set-Cookie", clearSessionCookie());
+  c.header(
+    "Set-Cookie",
+    clearSessionCookie(services(c).config.secureCookies),
+  );
   return c.body(null, 204);
 });
 

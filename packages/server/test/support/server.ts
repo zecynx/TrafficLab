@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import BetterSqlite3 from "better-sqlite3";
+import type { ServerConfig } from "../../src/config";
 import { startServer } from "../../src/runtime/bootstrap";
 
 /** Session cookie name issued by the core auth routes. */
@@ -168,7 +169,9 @@ function absoluteUrl(base: string, pathOrUrl: string): string {
  * counter for cheap invariant checks), so the tests exercise the same
  * bootstrap, middleware, queue, and SQLite adapter production uses.
  */
-export async function startTestServer(): Promise<TestServer> {
+export async function startTestServer(
+  overrides: Partial<ServerConfig> = {},
+): Promise<TestServer> {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "trafficlab-server-e2e-"));
   const staticDir = path.join(workDir, "web");
   const databasePath = path.join(workDir, "data", "trafficlab.db");
@@ -177,7 +180,12 @@ export async function startTestServer(): Promise<TestServer> {
 
   let running;
   try {
-    running = await startServer({ port: 0, databasePath, staticDir });
+    running = await startServer({
+      port: 0,
+      databasePath,
+      staticDir,
+      ...overrides,
+    });
   } catch (error) {
     fs.rmSync(workDir, { recursive: true, force: true });
     throw error;

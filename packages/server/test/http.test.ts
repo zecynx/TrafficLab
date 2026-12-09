@@ -3,6 +3,7 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ServerConfig } from "../src/config";
 import { startServer } from "../src/runtime/bootstrap";
 
 interface RunningServer {
@@ -32,13 +33,22 @@ afterEach(async () => {
   fs.rmSync(workDir, { recursive: true, force: true });
 });
 
-async function start(): Promise<RunningServer> {
+async function start(
+  overrides: Partial<ServerConfig> = {},
+): Promise<RunningServer> {
   server = await startServer({
     port: 0,
     databasePath: path.join(workDir, "data", "trafficlab.db"),
     staticDir,
+    ...overrides,
   });
   return server;
+}
+
+function setCookie(response: Response): string {
+  const value = response.headers.get("set-cookie");
+  expect(value).toBeTruthy();
+  return value!;
 }
 
 /** Extract the session cookie from a `set-cookie` header, dropping attributes. */
@@ -135,6 +145,62 @@ describe("server HTTP app", () => {
     for (const assignment of body.assignments) {
       expect(assignment.bucket).toEqual(expect.any(Number));
     }
+  });
+
+  it("omits Secure from session cookies when secureCookies is false", async () => {
+    const running = await start({ secureCookies: false });
+    const credentials = {
+      email: "ada@example.com",
+      password: "correct horse battery",
+      name: "Ada",
+    };
+
+    const register = await fetch(`${running.url}/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(credentials),
+    });
+    expect(register.status).toBe(200);
+    expect(setCookie(register)).not.toMatch(/;\s*Secure\b/i);
+
+    const login = await fetch(`${running.url}/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: credentials.email,
+        password: credentials.password,
+      }),
+    });
+    expect(login.status).toBe(200);
+    expect(setCookie(login)).not.toMatch(/;\s*Secure\b/i);
+  });
+
+  it("includes Secure in session cookies when secureCookies is true", async () => {
+    const running = await start({ secureCookies: true });
+    const credentials = {
+      email: "ada@example.com",
+      password: "correct horse battery",
+      name: "Ada",
+    };
+
+    const register = await fetch(`${running.url}/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(credentials),
+    });
+    expect(register.status).toBe(200);
+    expect(setCookie(register)).toMatch(/;\s*Secure\b/i);
+
+    const login = await fetch(`${running.url}/v1/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: credentials.email,
+        password: credentials.password,
+      }),
+    });
+    expect(login.status).toBe(200);
+    expect(setCookie(login)).toMatch(/;\s*Secure\b/i);
   });
 
   it("releases the port when closed", async () => {

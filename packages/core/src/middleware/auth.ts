@@ -28,12 +28,14 @@ export interface AuthVariables {
   tenantId?: string;
 }
 
-export function buildSessionCookie(token: string): string {
-  return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SECONDS}`;
+export function buildSessionCookie(token: string, secure = true): string {
+  const secureAttribute = secure ? "; Secure" : "";
+  return `${SESSION_COOKIE}=${token}; HttpOnly${secureAttribute}; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SECONDS}`;
 }
 
-export function clearSessionCookie(): string {
-  return `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
+export function clearSessionCookie(secure = true): string {
+  const secureAttribute = secure ? "; Secure" : "";
+  return `${SESSION_COOKIE}=; HttpOnly${secureAttribute}; SameSite=Lax; Path=/; Max-Age=0`;
 }
 
 /** Re-check `users.status` on every request so disabling a user revokes both
