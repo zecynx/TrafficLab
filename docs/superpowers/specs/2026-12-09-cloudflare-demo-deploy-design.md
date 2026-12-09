@@ -203,7 +203,7 @@ pnpm --filter worker exec wrangler d1 execute DB --remote --env demo --file /tmp
 - 下载 artifact：`mode=reuse` 用 `run-id` 下载 main 的 `web-dist`；`mode=local` 下载本 run 的 artifact；
 - artifact 下载失败（如过期）时回退执行 `pnpm --filter web build`，不重新跑测试；
 - `pnpm install --frozen-lockfile`；
-- `pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo --yes`；
+- `pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo --force`；
 - 生成并导入 seed SQL（7.3）；
 - `pnpm --filter worker exec wrangler deploy --env demo`；
 - 解析部署 URL：优先用仓库变量 `DEMO_URL`；未设置时调用 Cloudflare API

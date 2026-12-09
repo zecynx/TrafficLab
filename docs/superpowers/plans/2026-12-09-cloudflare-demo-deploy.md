@@ -437,7 +437,7 @@ deploy:
   2. secrets gate（`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` 缺失 → notice + `deploy=false`，job 不红）；
   3. `mode=reuse` 用 `run-id` 下载 `web-dist`；`mode=local` 下载本 run artifact；两个下载步骤 `continue-on-error: true`；
   4. 任一下载失败时 `pnpm --filter web build` 兜底（不重跑测试）；
-  5. `pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo --yes`；
+  5. `pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo --force`；
   6. `pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql`，再 `pnpm --filter worker exec wrangler d1 execute DB --remote --env demo --file /tmp/demo-seed.sql --yes`；
   7. `pnpm --filter worker exec wrangler deploy --env demo`；
   8. URL：`DEMO_URL` 仓库变量优先；否则 `curl` `https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain`，拼 `https://trafficlab-demo.<subdomain>.workers.dev`；
