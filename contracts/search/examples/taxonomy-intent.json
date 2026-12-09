@@ -21,6 +21,11 @@
         "code": "comparison",
         "label": "Comparison",
         "description": "User compares two or more candidates before choosing."
+      },
+      {
+        "code": "unknown",
+        "label": "Unknown",
+        "description": "Reserved sentinel for legacy rows without an intent label; not a real intent."
       }
     ]
   }

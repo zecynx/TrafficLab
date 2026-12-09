@@ -112,6 +112,17 @@ test("all taxonomy examples validate with contract and taxonomy version 1", () =
   }
 });
 
+test("intent taxonomy reserves a unique unknown sentinel code", () => {
+  const unknownCodes = intentExample.definition.codes.filter(
+    (entry) => entry.code === "unknown",
+  );
+
+  assert.equal(unknownCodes.length, 1);
+  assert.equal(unknownCodes[0].label, "Unknown");
+  assert.match(unknownCodes[0].description, /reserved sentinel/i);
+  assert.deepEqual(validateTaxonomy(intentExample), { ok: true });
+});
+
 test("taxonomy_version is independent of the contract version", () => {
   const revised = clone(frequencyExample);
   revised.taxonomy_version = 2;

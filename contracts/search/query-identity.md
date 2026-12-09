@@ -29,19 +29,31 @@ hex string. Empty input and whitespace-only input both normalize to `""` and
 therefore share the SHA-256 of the empty string:
 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
 
-## `external_query_id`
+## `query_hash` and `external_query_id`
 
-`external_query_id` is the `queryHash` of the normalized query. It is the
-identifier shared with external systems (analytics, experiment assignment
-logs, cross-service joins) and must be computed with this contract, not with an
-ad-hoc hash. Because normalization happens before hashing, cosmetic
-differences — casing, extra spaces, full-width characters — do not produce
-distinct external query ids.
+`query_hash` is the canonical cross-system identity for a query. It is the
+value to join on across TrafficLab, search services, analytics, and QJ, and it
+is always computed by `queryHash` from normalized text.
+
+`external_query_id` is an **optional caller-supplied identifier** that an
+integrator may already have, such as a legacy analytics query id, a vendor
+catalog key, or an internal query record id. When present it is stored
+alongside the query, for example on a query set entry. It is never computed by
+normalization or hashing, and this contract does not define how it is
+generated. A normalization change affects `query_hash` only; the stored
+`external_query_id` stays exactly as the caller supplied it.
+
+Joins use `query_hash`. `external_query_id` is metadata that can be backfilled
+or aliased; it is stable but not canonical, so it must not replace
+`query_hash` in join keys or in deduplication.
 
 ## Versioning
 
-`QUERY_IDENTITY_VERSION` is `1` for this contract and is part of every contract
-artifact in this directory.
+`QUERY_IDENTITY_VERSION` is `1` for this contract and governs
+`query-identity-vectors.json`. Schema-backed contract artifacts carry their own
+contract `version: 1`; action request/response wrappers may omit the version
+where the API examples show. The query hash vectors are versioned separately
+from those artifact shapes.
 
 Any change to the normalization steps, their order, or the hash algorithm is a
 **breaking change to query identity**. Such a change requires:
@@ -50,15 +62,19 @@ Any change to the normalization steps, their order, or the hash algorithm is a
 2. Adding new vectors to `query-identity-vectors.json` that pin the new
    behavior (existing pinned vector values must not be silently rewritten).
 3. Updating this document and every consumer that persists or joins on
-   `external_query_id`.
+   `query_hash`.
 
 Without a version bump, hashes produced by different runtimes could silently
 diverge.
 
 ## Vectors and tests
 
-`query-identity-vectors.json` pins the contract with eight vectors of shape
-`{ input, normalized, sha256 }`. `query-identity.test.mjs` asserts that
+`query-identity-vectors.json` pins the runtime-agnostic contract with eight
+vectors of shape `{ input, normalized, sha256 }`. `query-identity.mjs` is the
+**Node conformance reference implementation**, built on `node:crypto`. Phase 1+
+runtimes must use a runtime-appropriate SHA-256 (for example Web Crypto
+`crypto.subtle.digest`) and reproduce the same vectors; non-Node runtimes must
+not import `node:crypto`. `query-identity.test.mjs` asserts that
 `normalizeQuery` and `queryHash` reproduce every vector, that normalization is
 idempotent, and that non-string input is rejected. Run the suite with:
 

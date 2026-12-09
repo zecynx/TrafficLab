@@ -28,7 +28,8 @@
       "pattern": "^[a-f0-9]{64}$"
     },
     "query_set_id": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "category_id": {
       "type": "string"
@@ -65,13 +66,16 @@
       "type": "string"
     },
     "experiment_id": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "layer_id": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "variant_key": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "config_version": {
       "type": "integer",

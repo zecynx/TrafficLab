@@ -26,11 +26,19 @@ function isIsoDateTime(value) {
   return ISO_DATE_TIME.test(value) && Number.isFinite(Date.parse(value));
 }
 
-function entrySemanticErrors(entry, index) {
+function entrySemanticErrors(entry, index, querySetId) {
   if (!isPlainObject(entry)) return [];
 
   const path = `$.entries[${index}]`;
   const errors = [];
+
+  if (
+    typeof entry.query_set_id === "string" &&
+    typeof querySetId === "string" &&
+    entry.query_set_id !== querySetId
+  ) {
+    errors.push(`${path}.query_set_id: must equal $.id`);
+  }
 
   if (
     typeof entry.query_text === "string" &&
@@ -144,7 +152,13 @@ export function validateQuerySet(metadata, entries) {
 
     const seenHashes = new Set();
     entries.forEach((entry, index) => {
-      errors.push(...entrySemanticErrors(entry, index));
+      errors.push(
+        ...entrySemanticErrors(
+          entry,
+          index,
+          isPlainObject(metadata) ? metadata.id : undefined,
+        ),
+      );
 
       if (!isPlainObject(entry) || typeof entry.query_hash !== "string") return;
 

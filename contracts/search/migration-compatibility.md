@@ -33,6 +33,11 @@ imported as `intent_types`; when absent (all old rows), the entry becomes
 `"intent_types": ["unknown"]` with no `intent_confidence`. The CSV does not
 carry a confidence, so confidence stays unset until a later classifier pass.
 
+`unknown` is a reserved sentinel code for legacy rows without an intent label.
+It is not a real intent, must not be used for new labels, and should be
+excluded from intent-level uplift claims or reported as an explicit unknown
+bucket.
+
 Example legacy header with the optional column:
 
 ```text
@@ -72,6 +77,42 @@ relevance contract for such a round, so:
 - `relevance.get` cannot produce `relevance_coverage` or `online_coverage`
   claims for that round; it reports the relevance artifact as unavailable.
 - No coverage, verdict, or `decision_impact` is fabricated for legacy rounds.
+
+## Event context compatibility
+
+Event ingestion is backward compatible with the legacy `props` object and adds
+an optional `context` envelope. The rules are:
+
+- Old events keep `props` and remain valid without `context`. No event
+  migration is required; consumers must accept events that have no `context`.
+- New events MAY add optional `context`, validated by
+  [schemas/context-envelope.schema.json](schemas/context-envelope.schema.json)
+  only when the field is present.
+- `props` is not removed or renamed; `context` is additive. Do not dual-write
+  the same meaning into both.
+- When a legacy producer stored `variant_id` in `props`, consumers map it to
+  the context's `variant_key`; legacy `experimentId` maps to `experiment_id`.
+  Map the value instead of writing both fields.
+- Server/tenant-owned fields such as `tenant_id` are attached by the server and
+  are not part of the event payload.
+- A redacted context must omit `query` and carry only the canonical
+  `query_hash`. Redacted text that does not hash to the canonical hash is
+  invalid.
+
+## Query-set and analysis-plan holdout precedence
+
+`QuerySet.holdout` and `AnalysisPlan.holdout` are different declarations that
+must agree:
+
+- `QuerySet.holdout` is the data-level split of the frozen set (mode, size,
+  seed) recorded at freeze time.
+- `AnalysisPlan.holdout` is the experiment-level confirmatory requirement. Its
+  `waived` flag is authoritative for the confirmatory experiment; a query-set
+  `waived` flag does not satisfy an analysis-plan waiver.
+- For an approved analysis plan that references a frozen query set, the plan's
+  holdout mode must match the query-set holdout mode. A mismatch is an invalid
+  configuration, and Phase 1 must reject it when both artifacts are available.
+  Phase 0 documents the rule only.
 
 ## `report.get` and `report.export`
 
@@ -123,9 +164,14 @@ breaking query-identity change:
 1. Bump `QUERY_IDENTITY_VERSION`.
 2. Add new vectors pinning the new behavior; never silently rewrite existing
    pinned vector values.
-3. Update every consumer that persists or joins on `external_query_id`.
+3. Update every consumer that persists or joins on `query_hash`.
 4. Provide a migration or dual-read path for stored hashes before switching
    joins.
+
+`query_hash` is the canonical join key. `external_query_id` is an optional
+caller-supplied identifier stored alongside a query; it is stable but not
+canonical. Backfill or alias external ids when adopting this contract, but do
+not migrate joins off `query_hash` and onto `external_query_id`.
 
 Without the bump, runtimes can silently disagree on identity. Import computes
 the hash once; server-side resolution normalizes raw queries with the same

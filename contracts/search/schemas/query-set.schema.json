@@ -81,8 +81,7 @@
       }
     },
     "frozen_at": {
-      "type": "string",
-      "format": "date-time"
+      "type": "string"
     },
     "created_by": {
       "type": "string"

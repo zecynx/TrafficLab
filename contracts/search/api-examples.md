@@ -2,9 +2,10 @@
 
 Conceptual request/response examples for the Phase 1-2 action surface. Phase 0
 does not implement these actions; the payloads below are the contract surface
-that the schemas and examples in this directory pin. Every object carries
-`version: 1`, and no field outside the committed schemas or design actions is
-introduced here.
+that the schemas and examples in this directory pin. Canonical schema-backed
+artifacts carry `"version": 1`; action request/response wrappers may omit it
+where the example shows. No field outside the committed schemas or design
+actions is introduced here.
 
 Canonical artifacts referenced by these examples:
 
@@ -64,6 +65,58 @@ If the context is out of targeting, `eligible` is `false`, `assigned` is
 `false`, `variant_key` is `null`, `triggered` is `false`, and `config_version`
 is still the frozen experiment config version. When no trigger definition
 exists, `triggered` equals `assigned` explicitly rather than being implied.
+
+## Event context compatibility
+
+Event ingestion keeps the legacy `props` object and adds an optional `context`
+envelope. Old events carry `props` and remain valid without `context`; no
+migration is required. New events MAY add `context`, which is validated by
+[schemas/context-envelope.schema.json](schemas/context-envelope.schema.json)
+when present. `props` is not removed or renamed; `context` is additive.
+
+Example event with both legacy `props` and the new `context`:
+
+```json
+{
+  "event_name": "purchase",
+  "event_id": "evt_01J8Z3K4M5N6P7Q8R9S0T1V2W3",
+  "unit_id": "user-42",
+  "experiment_id": "exp_search_v1",
+  "variant_id": "treatment",
+  "config_version": 1,
+  "ts": 1765000000123,
+  "props": {
+    "value": 128,
+    "currency": "CNY"
+  },
+  "context": {
+    "version": 1,
+    "request_id": "req_01J8Z3K4M5N6P7Q8R9S0T1V2W4",
+    "unit_id": "query_3817285cdea2134f",
+    "unit_type": "query",
+    "query_hash": "3817285cdea2134fcb8a679e1fad16a69a622ec53e2e9b1e35fd578eecba2c5c",
+    "query_set_id": "query_set_search_core_v1",
+    "category_id": "digital",
+    "intent_types": ["target_finding"],
+    "frequency_bucket": "head",
+    "ts": 1765000000123
+  }
+}
+```
+
+- Legacy events keep `props` and remain valid without `context`; consumers must
+  tolerate either shape.
+- New events MAY add optional `context`; validate it only when present.
+- `props` is not removed or renamed. Do not dual-write the same meaning into
+  both `props` and `context`.
+- When an old producer stored `variant_id` in `props`, it maps to the context's
+  `variant_key`; legacy `experimentId` maps to `experiment_id`. Map the value,
+  do not write it to both places.
+- Server/tenant-owned fields such as `tenant_id` are not part of the event
+  payload; the server attaches them.
+- A redacted context must omit `query` and carry only the canonical
+  `query_hash`. Sending redacted text that does not hash to the canonical hash
+  is invalid.
 
 ## `report.get`
 
@@ -129,11 +182,18 @@ inner slice fields.
 
 ## `querySet.import`
 
-Import creates a draft query set. The server computes `query_hash` from
-`query_text` using the query identity contract; a supplied hash must match the
-recomputed value. The request below shows two representative entries; the
-frozen artifact in the next section covers the full six-entry set. Legacy CSV
-conversion rules live in
+Import creates a draft query set. The artifact's `id` is the canonical
+`query_set_id` referenced by analysis plans and QJ relevance; the action
+surface may use `query_set_id` in the path or body while the artifact
+serializes it as `id`. Entries may carry an optional `query_set_id` that must
+equal the metadata `id`.
+
+The server computes `query_hash` from `query_text` using the query identity
+contract; a supplied hash must match the recomputed value. Raw-text imports are
+normalized and hashed server-side before canonical storage. The request below
+shows two representative entries with the computed hashes, so each entry is
+directly schema-valid; the frozen artifact in the next section covers the full
+six-entry set. Legacy CSV conversion rules live in
 [migration-compatibility.md](migration-compatibility.md).
 
 Request:
@@ -156,6 +216,9 @@ Request:
   "entries": [
     {
       "version": 1,
+      "query_hash": "bcefded7650a20e78887b20d19c8e364f318ff00d7afa0dc26e2b4d45bc1714c",
+      "query_set_id": "query_set_search_core_v1",
+      "external_query_id": "ext_qs_0001",
       "query_text": "wireless earbuds",
       "category_id": "digital",
       "intent_types": ["target_finding"],
@@ -169,6 +232,9 @@ Request:
     },
     {
       "version": 1,
+      "query_hash": "3817285cdea2134fcb8a679e1fad16a69a622ec53e2e9b1e35fd578eecba2c5c",
+      "query_set_id": "query_set_search_core_v1",
+      "external_query_id": "ext_qs_0002",
       "query_text": "蓝牙耳机",
       "category_id": "digital",
       "intent_types": ["target_finding"],

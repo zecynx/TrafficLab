@@ -13,6 +13,14 @@
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
     },
+    "query_set_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "external_query_id": {
+      "type": "string",
+      "minLength": 1
+    },
     "query_text": {
       "type": "string"
     },

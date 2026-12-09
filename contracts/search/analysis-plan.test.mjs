@@ -47,6 +47,39 @@ test("six confirmatory slices fail", () => {
   );
 });
 
+test("duplicate confirmatory slice dimensions fail", () => {
+  const plan = clone(analysisPlanExample);
+  plan.confirmatory_slices.push({ dimension: "query_set" });
+
+  assert.match(
+    errorsOf(validateAnalysisPlan(plan)),
+    /\$\.confirmatory_slices\[3\]\.dimension: duplicate dimension "query_set"/,
+  );
+});
+
+test("QJ threshold of 0, power of 1, and mde of 0 fail the strict bounds", () => {
+  const zeroThreshold = clone(analysisPlanExample);
+  zeroThreshold.qj_relevance_plan.threshold = 0;
+  assert.match(
+    errorsOf(validateAnalysisPlan(zeroThreshold)),
+    /\$\.qj_relevance_plan\.threshold: must be less than 0/,
+  );
+
+  const fullPower = clone(analysisPlanExample);
+  fullPower.power = 1;
+  assert.match(
+    errorsOf(validateAnalysisPlan(fullPower)),
+    /\$\.power: must be greater than 0 and less than 1/,
+  );
+
+  const zeroMde = clone(analysisPlanExample);
+  zeroMde.mde = 0;
+  assert.match(
+    errorsOf(validateAnalysisPlan(zeroMde)),
+    /\$\.mde: must be greater than 0/,
+  );
+});
+
 test("primary metric in guardrails fails", () => {
   const plan = clone(analysisPlanExample);
   plan.guardrail_metric_ids = [

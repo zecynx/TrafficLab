@@ -30,6 +30,45 @@ test("assigned true without experiment_id fails at $.experiment_id", () => {
   assert.throws(() => assertValidContext(value), /\$\.experiment_id/);
 });
 
+test("assigned true without variant_key fails at $.variant_key", () => {
+  const value = clone(example);
+  delete value.variant_key;
+
+  const result = validateContext(value);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /\$\.variant_key/);
+  assert.throws(() => assertValidContext(value), /\$\.variant_key/);
+});
+
+test("assigned attribution ids must be non-empty", () => {
+  for (const field of ["experiment_id", "variant_key", "layer_id"]) {
+    const value = clone(example);
+    value[field] = "";
+
+    const result = validateContext(value);
+    assert.equal(result.ok, false, field);
+    assert.match(
+      result.errors.join("\n"),
+      new RegExp(
+        `\\$\\.${field}: expected at least 1 character\\(s\\)`,
+      ),
+      field,
+    );
+  }
+});
+
+test("empty query_set_id fails minLength", () => {
+  const value = clone(example);
+  value.query_set_id = "";
+
+  const result = validateContext(value);
+  assert.equal(result.ok, false);
+  assert.match(
+    result.errors.join("\n"),
+    /\$\.query_set_id: expected at least 1 character\(s\)/,
+  );
+});
+
 test("triggered true without assigned fails", () => {
   const value = clone(example);
   delete value.assigned;
@@ -47,6 +86,13 @@ test("unit_type query without query_hash fails", () => {
   const result = validateContext(value);
   assert.equal(result.ok, false);
   assert.match(result.errors.join("\n"), /\$\.query_hash/);
+});
+
+test("redacted context omits query and keeps only query_hash", () => {
+  const value = clone(example);
+  delete value.query;
+
+  assert.deepEqual(validateContext(value), { ok: true });
 });
 
 test("query with a mismatched hash fails", () => {

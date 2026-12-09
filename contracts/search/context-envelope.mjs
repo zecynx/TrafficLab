@@ -13,6 +13,11 @@ function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Redaction contract: a context that does not carry raw query text sends only
+// the canonical `query_hash`. If `query` is present it must hash to
+// `query_hash`; redacted text that does not reproduce the canonical hash is
+// invalid, so a redacted context must omit `query` entirely.
+
 function semanticErrors(value) {
   if (!isPlainObject(value)) return [];
 

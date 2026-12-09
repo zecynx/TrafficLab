@@ -45,7 +45,38 @@ test("valid query set metadata and entries pass", () => {
 
   for (const entry of entriesExample) {
     assert.equal(entry.query_hash, queryHash(entry.query_text));
+    assert.equal(entry.query_set_id, metadataExample.id);
+    assert.ok(entry.external_query_id.length > 0);
   }
+
+  assert.equal(
+    new Set(entriesExample.map((entry) => entry.external_query_id)).size,
+    entriesExample.length,
+  );
+});
+
+test("entry query_set_id must equal metadata id when present", () => {
+  const entries = clone(entriesExample);
+  entries[0].query_set_id = "query_set_other_v1";
+
+  assert.match(
+    errorsOf(validateQuerySet(metadataExample, entries)),
+    /\$\.entries\[0\]\.query_set_id: must equal \$\.id/,
+  );
+});
+
+test("external_query_id must be non-empty when present", () => {
+  const valid = clone(entriesExample);
+  valid[0].external_query_id = "legacy_analytics_query_42";
+  assert.deepEqual(validateQuerySet(metadataExample, valid), { ok: true });
+
+  const empty = clone(entriesExample);
+  empty[0].external_query_id = "";
+
+  assert.match(
+    errorsOf(validateQuerySet(metadataExample, empty)),
+    /\$\.entries\[0\]\.external_query_id: expected at least 1 character\(s\)/,
+  );
 });
 
 test("query_count mismatch fails", () => {
@@ -132,5 +163,33 @@ test("holdout waiver with a non-none mode fails", () => {
   assert.match(
     errorsOf(validateQuerySet(metadata, entriesExample)),
     /\$\.holdout\.waived: only allowed when \$\.holdout\.mode is "none"/,
+  );
+});
+
+test("long_tail holdout requires a positive size", () => {
+  const missingSize = clone(metadataExample);
+  missingSize.holdout = { mode: "long_tail" };
+
+  assert.match(
+    errorsOf(validateQuerySet(missingSize, entriesExample)),
+    /\$\.holdout\.size: must be greater than 0 when \$\.holdout\.mode is "long_tail"/,
+  );
+
+  const zeroSize = clone(metadataExample);
+  zeroSize.holdout = { mode: "long_tail", size: 0 };
+
+  assert.match(
+    errorsOf(validateQuerySet(zeroSize, entriesExample)),
+    /\$\.holdout\.size: must be greater than 0 when \$\.holdout\.mode is "long_tail"/,
+  );
+});
+
+test("random holdout with size 0 fails", () => {
+  const metadata = clone(metadataExample);
+  metadata.holdout.size = 0;
+
+  assert.match(
+    errorsOf(validateQuerySet(metadata, entriesExample)),
+    /\$\.holdout\.size: must be greater than 0 when \$\.holdout\.mode is "random"/,
   );
 });

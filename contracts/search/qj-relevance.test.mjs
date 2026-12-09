@@ -101,6 +101,29 @@ test("partial judged queries force insufficient_data and cannot stay paired", ()
   );
 });
 
+test("partial coverage cannot escalate decision impact", () => {
+  const partialEscalated = clone(qjRelevanceExample);
+  partialEscalated.runs[1].judged_queries = 900;
+  partialEscalated.paired = false;
+  partialEscalated.verdict = "insufficient_data";
+  partialEscalated.relevance_coverage = 0.9;
+  partialEscalated.decision_impact = "investigate_relevance";
+
+  assert.match(
+    errorsOf(validateQjRelevance(partialEscalated)),
+    /\$\.decision_impact: must be "none" when any run has judged_queries < \$\.frozen_query_count/,
+  );
+
+  const partialPaired = clone(partialEscalated);
+  partialPaired.decision_impact = "none";
+  partialPaired.paired = true;
+
+  assert.match(
+    errorsOf(validateQjRelevance(partialPaired)),
+    /\$\.paired: must be false when any run has judged_queries < \$\.frozen_query_count/,
+  );
+});
+
 test("run set without exactly one control fails", () => {
   const noControl = clone(qjRelevanceExample);
   noControl.runs[0].is_control = false;
