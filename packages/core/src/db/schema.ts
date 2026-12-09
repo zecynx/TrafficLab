@@ -273,6 +273,69 @@ export const rollups = sqliteTable(
   ],
 );
 
+/**
+ * Normalized dimension tuple for a slice of rollup facts. `dimensionsJson`
+ * holds the canonical map; the fixed columns are its indexed projections.
+ */
+export const dimensionSets = sqliteTable(
+  "dimension_sets",
+  {
+    id: text("id").primaryKey(),
+    dimensionsJson: text("dimensions_json").notNull(),
+    device: text("device").notNull(),
+    market: text("market").notNull(),
+    categoryL1: text("category_l1").notNull(),
+    intentType: text("intent_type").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("dimension_sets_device_idx").on(t.device),
+    index("dimension_sets_market_idx").on(t.market),
+    index("dimension_sets_category_l1_idx").on(t.categoryL1),
+    index("dimension_sets_intent_type_idx").on(t.intentType),
+  ],
+);
+
+/**
+ * Additive dimensional facts beside `rollups`. Each row is one
+ * experiment/variant/metric/day/source/dimension-set slice; ingest upserts on
+ * that full key. `rollups` remains the report of record.
+ */
+export const rollupFacts = sqliteTable(
+  "rollup_facts",
+  {
+    id: text("id").primaryKey(),
+    experimentId: text("experiment_id").notNull().references(() => experiments.id),
+    variantKey: text("variant_key").notNull(),
+    metricId: text("metric_id").notNull().references(() => metricDefinitions.id),
+    day: text("day").notNull(),
+    source: text("source").notNull(),
+    dimensionSetId: text("dimension_set_id").notNull().references(() => dimensionSets.id),
+    numerator: real("numerator").notNull().default(0),
+    denominator: real("denominator").notNull().default(0),
+    sumSquares: real("sum_squares").notNull().default(0),
+    eventCount: integer("event_count").notNull().default(0),
+    exposureCount: integer("exposure_count").notNull().default(0),
+    triggeredCount: integer("triggered_count").notNull().default(0),
+  },
+  (t) => [
+    unique("rollup_facts_experiment_variant_metric_day_source_dimension_unique").on(
+      t.experimentId,
+      t.variantKey,
+      t.metricId,
+      t.day,
+      t.source,
+      t.dimensionSetId,
+    ),
+    index("rollup_facts_experiment_dimension_idx").on(
+      t.experimentId,
+      t.dimensionSetId,
+      t.metricId,
+      t.day,
+    ),
+  ],
+);
+
 // Event ids already ingested by the pipeline; the primary key makes duplicate
 // delivery a catchable constraint violation instead of double-counting.
 export const eventDedup = sqliteTable("event_dedup", {
