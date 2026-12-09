@@ -14,7 +14,7 @@ compatibility_date = "2025-10-01"
 binding = "DB"
 database_name = "trafficlab"
 database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "drizzle"
+migrations_dir = "../core/drizzle"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
@@ -61,7 +61,7 @@ DEMO_MODE = "true"
 binding = "DB"
 database_name = "trafficlab-demo"
 database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "drizzle"
+migrations_dir = "../core/drizzle"
 
 [[env.demo.kv_namespaces]]
 binding = "SESSIONS"

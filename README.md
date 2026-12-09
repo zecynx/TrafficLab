@@ -199,7 +199,7 @@ cp packages/worker/.dev.vars.example packages/worker/.dev.vars
 
 | 资源 | 绑定 / 名称 | 用途 | 创建方式 |
 | --- | --- | --- | --- |
-| D1 数据库 | `DB` / `trafficlab` | 业务数据（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create trafficlab` |
+| D1 数据库 | `DB` / `trafficlab` | 业务数据（Drizzle ORM，迁移在 `packages/core/drizzle`） | `wrangler d1 create trafficlab` |
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
 | Queue | `EVENTS_QUEUE` / `event-ingest` | 事件上报缓冲；producer 与 consumer 同队列（`max_batch_size = 10`、`max_retries = 3`） | `wrangler queues create event-ingest` |
 | Secret | `CREDENTIAL_KEY` | AES-256-GCM 主密钥，加密姐妹项目 link token（64 位 hex 或 32 字节 base64） | `wrangler secret put CREDENTIAL_KEY` |

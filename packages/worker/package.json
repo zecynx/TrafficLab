@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@hono/zod-validator": "^0.9.1",
+    "@trafficlab/core": "workspace:*",
     "argon2-wasm-edge": "^1.0.23",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.0",

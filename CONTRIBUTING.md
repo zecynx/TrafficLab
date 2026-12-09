@@ -50,12 +50,12 @@ pnpm --filter web build
 
 ## 数据库迁移
 
-Schema 定义在 `packages/worker/src/db/schema.ts`，迁移文件在
-`packages/worker/drizzle/`（Drizzle SQLite）。
+Schema 定义在 `packages/core/src/db/schema.ts`，迁移文件在
+`packages/core/drizzle/`（Drizzle SQLite）。
 
 ```bash
 # 生成新迁移（改完 schema 后）
-pnpm --filter worker exec drizzle-kit generate
+pnpm --filter @trafficlab/core exec drizzle-kit generate
 
 # 本地应用
 pnpm --filter worker exec wrangler d1 migrations apply DB --local
