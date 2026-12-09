@@ -1,0 +1,26 @@
+# Installed dependencies are rebuilt inside the image for the target platform.
+node_modules
+**/node_modules
+**/dist
+**/.wrangler
+
+# Version control, agent state and local worktrees are not build inputs.
+.git
+.github
+.superpowers
+.worktrees
+
+# Secrets and local env files never enter the build context.
+.dev.vars*
+.env*
+!.env.example
+
+# Local runtime state, tests, docs and non-build assets.
+data
+.tmp-data
+coverage
+**/*.log
+.DS_Store
+docs
+contracts
+bucketing-vectors

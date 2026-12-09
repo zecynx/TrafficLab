@@ -256,6 +256,8 @@ git push origin v0.2.0
 
 CI 的 `deploy` job 只发布默认环境；`[env.demo]` 不参与自动部署，按下一节手动发布。`publish-npm` 与 `deploy` 相互独立：npm 权限或网络问题不会阻塞 Cloudflare 部署，反之亦然。
 
+另有非 tag 的 `docker` job：每次 push / PR 在 `test` 与 `build-web` 通过后构建镜像、起容器，等待 `/v1/health` 并 curl `/` 做冒烟，同时校验非 root 用户、SQLite 落到 `/data` 以及重启容器后仍健康；失败时 dump 容器日志，并始终清理容器与 volume。
+
 ### D1 备份
 
 D1 的权威备份用 `wrangler d1 export`（导出 SQL）；租户级 tar.gz 导出是逻辑数据出口，不能替代数据库备份：
@@ -278,6 +280,85 @@ pnpm --filter worker exec wrangler d1 execute trafficlab --remote \
 - demo 环境使用独立数据库（默认 `trafficlab-demo`），备份 / 恢复时加 `--env demo` 并换成对应数据库名。
 - 恢复会覆盖 / 追加现有数据，执行前先停写并确认目标环境；恢复后重新应用 `wrangler d1 migrations list` 检查版本。
 - `GET /v1/tenant/export` 只导出单个租户的业务数据，适合迁移与交付，不包含 D1 级 schema / 系统表，也不保证跨表事务一致性。
+
+## Docker 自部署（Node + SQLite）
+
+M9 起提供 Node 22 + SQLite 的单容器部署：镜像内已包含 server bundle、生产依赖、迁移与 Web 静态资源，不需要 Cloudflare，也不需要外部数据库。本交付只覆盖 Node server + SQLite；**Postgres 适配、独立 CLI 与 api-client 包不在本次交付范围内**（R11），Cloudflare Worker 部署继续保留。
+
+```bash
+# 构建（在仓库根目录；目标机器架构与构建机不同时加 --platform）
+docker build -t trafficlab:local .
+
+# 一条命令启动：/data 保存 SQLite，删除容器不丢数据
+docker run -d --name trafficlab --restart unless-stopped \
+  -p 3000:3000 \
+  -v trafficlab-data:/data \
+  -e CREDENTIAL_KEY="$(openssl rand -hex 32)" \
+  trafficlab:local
+
+curl -fsS http://localhost:3000/v1/health   # {"ok":true}
+```
+
+打开 <http://localhost:3000>，首个注册用户自动成为该租户的 `tenant_admin`。容器以非 root 的 `node` 用户运行，只有 `/data` 可写；若改用 bind mount（如 `-v "$PWD/data:/data"`），需保证宿主目录对 UID 1000 可写。
+
+### 环境变量
+
+| 变量 | 镜像默认 | 说明 |
+| --- | --- | --- |
+| `PORT` / `HOST` | `3000` / `0.0.0.0` | 容器内必须绑 `0.0.0.0` 才能从宿主机访问；直接运行 Node 时 `HOST` 默认是 `127.0.0.1` |
+| `DATABASE_PATH` | `/data/trafficlab.db` | SQLite 文件路径；启动时自动建库并应用迁移 |
+| `MIGRATIONS_DIR` | `/app/drizzle` | `packages/core/drizzle` 的迁移目录 |
+| `STATIC_DIR` | `/app/public` | Web 构建产物目录 |
+| `CREDENTIAL_KEY` | 未设置 | 加密 QJ / CaseLoop token 的主密钥；`openssl rand -hex 32`，也接受 32 字节 base64。更换后既有密文无法解密，需要重新录入 token |
+| `DEMO_MODE` | 关闭 | 严格等于 `"true"` 才启用 demo 守卫与每日重置；普通部署保持关闭 |
+| `DEMO_RESET_TOKEN` | 未设置 | 开启 `POST /v1/demo/reset` 的 Bearer token 保护；仅用于 demo 环境，明文比较且无速率限制 |
+| `COOKIE_SECURE` | `true` | 默认只通过 HTTPS 发送会话 cookie。仅在本机 / 受信内网走 HTTP 时设 `COOKIE_SECURE=false`；公网绝对不要关闭 |
+
+### 单实例约束
+
+SQLite、进程内事件队列与 Cron 调度器都假定**只有一个进程**在写：不要对同一 `/data` 起多个副本，也不要用共享 volume 做多实例水平扩容或滚动更新。需要高可用 / 多副本时应使用 Cloudflare Worker + D1 部署，而不是这个镜像。
+
+升级时用同一 volume 启动新镜像即可（`docker rm -f trafficlab` 后重新 `docker run`，启动时自动应用未执行的迁移）；升级前先备份。
+
+### SQLite 备份
+
+先停容器再整目录复制（同时包含 `-wal` / `-shm`，最稳妥）：
+
+```bash
+docker stop trafficlab
+docker run --rm -v trafficlab-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/trafficlab-data-$(date +%F).tar.gz -C /data .
+docker start trafficlab
+```
+
+或用 `sqlite3 .backup` 生成一致的单文件备份（不要求停容器）：
+
+```bash
+docker run --rm --entrypoint sqlite3 \
+  -v trafficlab-data:/data -v "$PWD":/backup keinos/sqlite3 \
+  /data/trafficlab.db ".backup '/backup/trafficlab.db'"
+```
+
+恢复：停容器后清空 volume（`rm -rf /data/*`）再解包或放回备份文件，然后启动。备份含账号与会话数据，按敏感数据保管，不要提交到仓库。
+
+### Node 直接运行
+
+不用 Docker 时也可以直接运行同一份构建产物（需要 Node ≥ 22.12、pnpm 10；首次构建 `better-sqlite3` 需要 python3 / make / g++）：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter web build
+pnpm --filter @trafficlab/server build
+
+PORT=3000 HOST=127.0.0.1 \
+DATABASE_PATH=./data/trafficlab.db \
+MIGRATIONS_DIR=packages/core/drizzle \
+STATIC_DIR=packages/web/dist \
+CREDENTIAL_KEY="$(openssl rand -hex 32)" \
+node packages/server/dist/server.mjs
+```
+
+`/data` 持久化、`CREDENTIAL_KEY`、demo 变量、`COOKIE_SECURE`、单实例与备份约束与 Docker 部署相同；把上面的路径换成自己的可写目录即可。
 
 ## demo 模式
 

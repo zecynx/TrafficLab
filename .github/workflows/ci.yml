@@ -39,6 +39,64 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web build
 
+  # Every push/PR, once tests and the web build are green. This is the first
+  # real docker build/run for the Node + SQLite image, so keep it hermetic:
+  # no registry, no secrets, a named data volume and bounded health polling.
+  docker:
+    runs-on: ubuntu-latest
+    needs: [test, build-web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --progress=plain -t trafficlab:ci .
+      - name: Smoke test image
+        run: |
+          set -euo pipefail
+          docker volume create trafficlab-ci-data
+          docker run -d --name trafficlab-ci -p 3000:3000 \
+            -v trafficlab-ci-data:/data trafficlab:ci
+
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/v1/health -o /tmp/trafficlab-health.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::server did not become healthy within 120s"
+            docker logs trafficlab-ci
+            exit 1
+          fi
+
+          cat /tmp/trafficlab-health.json
+          grep -q '"ok":true' /tmp/trafficlab-health.json
+          curl -fsS http://127.0.0.1:3000/ -o /tmp/trafficlab-index.html
+          grep -qi '<div id="app">' /tmp/trafficlab-index.html
+
+          # Image contract: non-root user, SQLite on the volume, data survives a restart.
+          docker exec trafficlab-ci test -f /data/trafficlab.db
+          docker exec trafficlab-ci sh -c 'test "$(id -u)" -ne 0'
+          docker restart trafficlab-ci
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/v1/health -o /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::server did not come back healthy after restart"
+          docker logs trafficlab-ci
+          exit 1
+      - name: Dump container logs
+        if: failure()
+        run: docker logs trafficlab-ci || true
+      - name: Clean up
+        if: always()
+        run: |
+          docker rm -f trafficlab-ci || true
+          docker volume rm trafficlab-ci-data || true
+
   # Tag pushes only. The tag is the release contract: `vX.Y.Z` must equal the
   # version of every package the tag publishes, or the job fails before any
   # publish. Missing NPM_TOKEN is a notice, not a failure, so forks and first
