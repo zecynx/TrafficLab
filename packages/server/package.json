@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "esbuild src/index.ts --bundle --format=esm --platform=node --target=node22 --outfile=dist/server.mjs --external:better-sqlite3 --external:argon2-wasm-edge",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
