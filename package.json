@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "pnpm -r --workspace-concurrency=1 test",
+    "test:contracts": "node --test contracts/search/*.test.mjs",
     "dev": "pnpm --filter worker dev",
     "deploy": "bash packages/worker/scripts/deploy.sh",
     "build:web": "pnpm --filter web build"

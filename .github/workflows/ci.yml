@@ -15,6 +15,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test:contracts
       - name: Check bucketing vectors are in sync
         run: node scripts/sync-bucketing-vectors.mjs && git diff --exit-code packages/worker/src/bucketing/vectors.ts
       - run: pnpm -r --workspace-concurrency=1 test

@@ -1,0 +1,10 @@
+[
+  { "input": "  Nike  Air   Max 90  ", "normalized": "nike air max 90", "sha256": "dcaa28f52210eaccad1450824d4c764793d0bbe23558859a55ce9cb324cb8b51" },
+  { "input": "ＡＢＣ　１２３", "normalized": "abc 123", "sha256": "58384e9216293c79c817a333c0098482f2d59f826cac1e3dae7a8b904c1ea3a4" },
+  { "input": "Café", "normalized": "café", "sha256": "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e" },
+  { "input": "Straße", "normalized": "straße", "sha256": "787f4770613d3824cbc89b6d5da90a123e41b07b90b45ea3738c216b14616140" },
+  { "input": "iPhone 15", "normalized": "iphone 15", "sha256": "72954355f77c68b8a94b2b2f7994a2c6d34f0bcaea1cfa5d76169f9ca842dcac" },
+  { "input": "蓝牙耳机", "normalized": "蓝牙耳机", "sha256": "3817285cdea2134fcb8a679e1fad16a69a622ec53e2e9b1e35fd578eecba2c5c" },
+  { "input": "", "normalized": "", "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { "input": "   ", "normalized": "", "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
+]
