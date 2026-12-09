@@ -890,8 +890,8 @@ curl -sS https://trafficlab.example.com/v1/actions/report.get \
 Phase 1 新增**增量**测量表 `dimension_sets` 与 `rollup_facts`，由事件入库与回填双写维度事实；**整体报告仍只读 `rollups`**，`report.get` 口径不变。`report.slices` 按四个启用维度计算逐切片报告：`device`、`market`、`category_l1`、`intent_type`；实验详情页的 Slice explorer 以维度切换展示。
 
 - 每个切片独立计算各变体的 `n`、指标 uplift 与 95% 置信区间，并单独做切片级 SRM；`status` 为 `ok` / `insufficient_data` / `srm_breached`。
-- 数据质量徽标展示**缺失维度率**与**覆盖率**；Phase 1 的 `coverage` 恒为 `unknown`（原因 `context_sampling_not_configured`），**不会**写成 `0`。
-- 明确限制：回填（backfill）数据只有整体 `__all__` 口径，**不进入切片**，也不计入缺失率（以 `backfill_facts_excluded` 计数呈现）；切片 `n` 基于曝光**观测次数**，不是去重 unit 数（R6）；unit 级 SRM、CUPED、cluster-robust 标准误与 `query_set` / `frequency` 维度属于后续阶段（Phase 2/3）。
+- 数据质量徽标展示**缺失维度率**与**覆盖率**；Phase 1 内 `coverage` 恒为 `unknown`（原因 `context_sampling_not_configured`），**不会**写成 `0`。
+- 明确限制：切片 `n` 与 SRM 依赖一个已挂载、以 `exposure` 为分母的 rate/count 曝光指标；只有 mean 指标而没有曝光观测的实验，在 Phase 3 的 unit facts 到位前会显示 `no_data`。回填（backfill）数据只有整体 `__all__` 口径，**不进入切片**，也不计入缺失率（以 `backfill_facts_excluded` 计数呈现）；切片 `n` 基于曝光**观测次数**，不是去重 unit 数（R6）。`query_set` / `frequency` 维度属于 Phase 2；unit 级 SRM、CUPED 与 cluster-robust 标准误属于 Phase 3。
 
 #### 刷新机制
 

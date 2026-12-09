@@ -369,8 +369,10 @@ export const deleteMetric = defineAction({
   audit: { entity: "metric" },
   handler: async (ctx, input) => {
     // Atomic guarded delete: the metric is removed only when it belongs to the
-    // actor's tenant and is referenced by no experiment link (and no rollup,
-    // which would otherwise trip the foreign key and surface as a 500).
+    // actor's tenant and is referenced by no experiment link, rollup, or
+    // dimensional fact. The latter two reference `metric_definitions`, so a
+    // missed reference would otherwise trip the foreign key and surface as a
+    // 500 instead of `metric_in_use`.
     const result = await ctx.db.runSql(sql`
       DELETE FROM metric_definitions
       WHERE id = ${input.id}
@@ -380,6 +382,9 @@ export const deleteMetric = defineAction({
         )
         AND NOT EXISTS (
           SELECT 1 FROM rollups WHERE metric_id = ${input.id}
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM rollup_facts WHERE metric_id = ${input.id}
         )
     `);
 

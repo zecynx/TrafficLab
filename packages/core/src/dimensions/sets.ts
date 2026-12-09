@@ -14,12 +14,12 @@ import { ACTIVE_DIMENSIONS, type DimensionValues } from "./registry";
 
 export const ALL_DIMENSION_SET_ID = "__all__";
 
-export const ALL_DIMENSION_VALUES: DimensionValues = {
+export const ALL_DIMENSION_VALUES: DimensionValues = Object.freeze({
   device: "__all__",
   market: "__all__",
   category_l1: "__all__",
   intent_type: "__all__",
-};
+});
 
 /** Registry keys in canonical (sorted) JSON order. */
 const CANONICAL_KEYS = [...ACTIVE_DIMENSIONS].sort();

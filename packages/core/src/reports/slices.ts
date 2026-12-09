@@ -170,7 +170,10 @@ function toMetricSample(
 
 function clampLimit(limit: number | undefined): number {
   const requested = limit ?? DEFAULT_LIMIT;
-  if (!Number.isFinite(requested)) return DEFAULT_LIMIT;
+  // `NaN` is unusable and falls back to the default; ±Infinity is a valid
+  // "unbounded" request, so it clamps to the maximum instead.
+  if (Number.isNaN(requested)) return DEFAULT_LIMIT;
+  if (!Number.isFinite(requested)) return MAX_LIMIT;
   return Math.min(MAX_LIMIT, Math.max(1, Math.trunc(requested)));
 }
 
@@ -473,6 +476,28 @@ export async function computeSlices(
         n: variantNs[index]!,
         metrics: reportedMetrics.map((metric) => {
           const own = sampleFor(value, variant.key, metric);
+          if (variant.isControl) {
+            // A control arm compared with itself has no meaningful p-value,
+            // interval, or uplift. Keep its own value on both sides instead of
+            // fabricating a self-comparison.
+            return {
+              metric_id: metric.metricId,
+              name: metric.name,
+              aggregation: metric.aggregation,
+              direction: metric.direction,
+              is_primary: metric.isPrimary,
+              is_guardrail: metric.isGuardrail,
+              control_value: own.value,
+              variant_value: own.value,
+              uplift_abs: null,
+              uplift_rel: null,
+              p_value: null,
+              ci_low: null,
+              ci_high: null,
+              significant: false,
+            };
+          }
+
           const control =
             controlVariant === null
               ? EMPTY_METRIC_SAMPLE
@@ -518,9 +543,18 @@ export async function computeSlices(
   const includeUnknown = options.includeUnknown ?? true;
   const limit = clampLimit(options.limit);
 
+  // A value may have canonical exposure facts but no facts for the requested
+  // metric(s) when `metricIds` narrows the reported set. Candidate values are
+  // therefore the union of both maps so such a slice still appears with its
+  // observable n and empty comparisons.
+  const candidateValueSet = new Set([
+    ...sumsByValue.keys(),
+    ...exposureByValue.keys(),
+  ]);
+
   // Total n per value is needed for deterministic ordering.
   const nByValue = new Map<string, number>();
-  for (const value of sumsByValue.keys()) {
+  for (const value of candidateValueSet) {
     const exposure = exposureByValue.get(value);
     let total = 0;
     if (canonicalExposure !== undefined && exposure !== undefined) {
@@ -531,7 +565,7 @@ export async function computeSlices(
     nByValue.set(value, total);
   }
 
-  const candidateValues = [...sumsByValue.keys()].filter(
+  const candidateValues = [...candidateValueSet].filter(
     (value) => includeUnknown || value !== UNKNOWN_DIMENSION_VALUE,
   );
   candidateValues.sort((a, b) => {
@@ -548,7 +582,7 @@ export async function computeSlices(
   // Unknown is included by default even when it falls outside the top limit.
   if (
     includeUnknown &&
-    sumsByValue.has(UNKNOWN_DIMENSION_VALUE) &&
+    candidateValueSet.has(UNKNOWN_DIMENSION_VALUE) &&
     !limitedValues.some((row) => row.value === UNKNOWN_DIMENSION_VALUE)
   ) {
     limitedValues.push(buildValue(UNKNOWN_DIMENSION_VALUE));

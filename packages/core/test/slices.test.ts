@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { experimentMetrics, metricDefinitions } from "../src/db/schema";
 import { computeSlices } from "../src/reports/slices";
 import { openTestDb } from "./support/sqlite";
 import { seedSliceFixture } from "./support/slice-fixture";
@@ -19,9 +20,18 @@ describe("computeSlices", () => {
       expect(mobile.status).toBe("srm_breached");
       expect(mobile.srm.available).toBe(true);
       expect(mobile.srm.breached).toBe(true);
-      expect(
-        mobile.variants.find((variant) => variant.is_control)!.metrics[0]!.ci_low,
-      ).not.toBeNull();
+      const control = mobile.variants.find((variant) => variant.is_control)!;
+      // A control arm compared with itself must not fabricate a self p-value,
+      // interval, or uplift.
+      for (const metric of control.metrics) {
+        expect(metric.control_value).toBe(metric.variant_value);
+        expect(metric.p_value).toBeNull();
+        expect(metric.ci_low).toBeNull();
+        expect(metric.ci_high).toBeNull();
+        expect(metric.uplift_abs).toBeNull();
+        expect(metric.uplift_rel).toBeNull();
+        expect(metric.significant).toBe(false);
+      }
       expect(
         mobile.variants
           .flatMap((variant) => variant.metrics)
@@ -56,6 +66,50 @@ describe("computeSlices", () => {
           .flatMap((variant) => variant.metrics)
           .every((metric) => !metric.significant),
       ).toBe(true);
+    } finally {
+      close();
+    }
+  });
+
+  it("keeps values that have exposure facts but no requested-metric facts", async () => {
+    const { db, close } = openTestDb();
+    try {
+      const fixture = await seedSliceFixture(db);
+      // A second requested metric with no facts at all. Narrowing `metricIds`
+      // to it hides the canonical exposure metric from the comparison sums,
+      // but its facts must still make the values visible with their n.
+      await db.insert(metricDefinitions).values({
+        id: "metric-extra",
+        tenantId: fixture.tenantId,
+        name: "Extra mean",
+        eventName: "purchase",
+        aggregation: "mean",
+        direction: "higher_better",
+        createdAt: new Date("2026-02-01T00:00:00Z"),
+      });
+      await db.insert(experimentMetrics).values({
+        id: "em-extra",
+        experimentId: fixture.experimentId,
+        metricId: "metric-extra",
+        isPrimary: false,
+        createdAt: new Date("2026-02-01T00:00:00Z"),
+      });
+
+      const report = await computeSlices(db, fixture.experimentId, "device", {
+        metricIds: ["metric-extra"],
+      });
+      const mobile = report.values.find((row) => row.value === "mobile");
+      expect(mobile).toBeDefined();
+      expect(mobile!.n).toBe(580);
+      const treatment = mobile!.variants.find(
+        (variant) => !variant.is_control,
+      )!;
+      expect(treatment.metrics).toHaveLength(1);
+      expect(treatment.metrics[0]).toMatchObject({
+        metric_id: "metric-extra",
+        control_value: null,
+        variant_value: null,
+      });
     } finally {
       close();
     }

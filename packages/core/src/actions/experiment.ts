@@ -9,6 +9,7 @@ import {
   layers,
   metricDefinitions,
   reportSnapshots,
+  rollupFacts,
   rollups,
   variants,
   type ExperimentStatus,
@@ -994,6 +995,12 @@ export const deleteExperiment = defineAction({
       tx
         .delete(rollups)
         .where(and(eq(rollups.experimentId, experiment.id), deleteGuard)),
+      // `rollup_facts` is the dimensional measurement table; it references the
+      // experiment and metric definitions, so it must go before either. Shared
+      // `dimension_sets` rows are deliberately left in place.
+      tx
+        .delete(rollupFacts)
+        .where(and(eq(rollupFacts.experimentId, experiment.id), deleteGuard)),
       tx
         .delete(experimentMetrics)
         .where(and(eq(experimentMetrics.experimentId, experiment.id), deleteGuard)),

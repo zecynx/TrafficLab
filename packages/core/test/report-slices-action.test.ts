@@ -7,6 +7,7 @@ import type {
   PasswordHasher,
   SessionStore,
 } from "../src/ports";
+import type { ReportPayload } from "../src/reports/compute";
 import type { SliceReport } from "../src/reports/slices";
 import { openTestDb } from "./support/sqlite";
 import { seedSliceFixture } from "./support/slice-fixture";
@@ -124,9 +125,16 @@ describe("report.slices", () => {
         viewer(fixture.tenantId),
         "report.get",
         { experiment_id: fixture.experimentId },
-      )) as { experiment_id: string };
+      )) as ReportPayload;
 
+      // Pin the stable report shape that the slice work must not disturb.
       expect(report.experiment_id).toBe(fixture.experimentId);
+      expect(report.primary_metric_id).toBe(fixture.metricId);
+      expect(report.variants).toHaveLength(2);
+      expect(report.variants.map((variant) => variant.key).sort()).toEqual([
+        "control",
+        "treatment",
+      ]);
     } finally {
       close();
     }

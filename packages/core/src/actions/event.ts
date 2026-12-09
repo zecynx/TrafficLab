@@ -158,7 +158,9 @@ function validateEvent(value: unknown): RowValidation {
     return { ok: false, reason: "invalid_context" };
   }
 
-  // Rebuild from known fields only so unknown keys never reach the consumer.
+  // Rebuild the top-level envelope from known fields. `props` and `context`
+  // are forwarded as opaque plain objects in Phase 1; full envelope validation
+  // and key allowlisting is Phase 2.
   return {
     ok: true,
     event: {

@@ -7,11 +7,13 @@ import { createDb } from "../src/db/client";
 import {
   auditLogs,
   configVersions,
+  dimensionSets,
   experimentMetrics,
   experiments,
   layers,
   memberships,
   metricDefinitions,
+  rollupFacts,
   rollups,
   setupState,
   tenants,
@@ -178,6 +180,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.delete(auditLogs);
   await db.delete(rollups);
+  await db.delete(rollupFacts);
+  await db.delete(dimensionSets);
   await db.delete(experimentMetrics);
   await db.delete(metricDefinitions);
   await db.delete(configVersions);
@@ -191,8 +195,9 @@ beforeEach(async () => {
 });
 
 /**
- * Attach one metric and one rollup to an experiment, the two M3 child tables
- * added after the original experiment-delete cascade was written.
+ * Attach one metric, one rollup, and one dimensional fact to an experiment.
+ * `rollup_facts` references both the experiment and the metric definition, so
+ * it must be part of the delete cascade too.
  */
 async function seedMetricLinkAndRollup(
   tenantId: string,
@@ -223,6 +228,31 @@ async function seedMetricLinkAndRollup(
     source: "ingest",
     numerator: 3,
     denominator: 10,
+  });
+  await db
+    .insert(dimensionSets)
+    .values({
+      id: "__all__",
+      dimensionsJson: "{}",
+      device: "__all__",
+      market: "__all__",
+      categoryL1: "__all__",
+      intentType: "__all__",
+    })
+    .onConflictDoNothing();
+  await db.insert(rollupFacts).values({
+    id: `fact-${suffix}`,
+    experimentId,
+    variantKey: "control",
+    metricId,
+    day: "2024-01-01",
+    source: "ingest",
+    dimensionSetId: "__all__",
+    numerator: 3,
+    denominator: 10,
+    eventCount: 10,
+    exposureCount: 10,
+    triggeredCount: 0,
   });
   return metricId;
 }
@@ -726,6 +756,12 @@ describe("experiment.delete", () => {
     expect(await db.select({ id: experiments.id }).from(experiments)).toEqual([]);
     expect(await db.select({ id: experimentMetrics.id }).from(experimentMetrics)).toEqual([]);
     expect(await db.select({ id: rollups.id }).from(rollups)).toEqual([]);
+    // The dimensional fact references the experiment and metric, so it is
+    // deleted with them; the shared dimension set survives.
+    expect(await db.select({ id: rollupFacts.id }).from(rollupFacts)).toEqual([]);
+    expect(await db.select({ id: dimensionSets.id }).from(dimensionSets)).toEqual([
+      { id: "__all__" },
+    ]);
     // The metric definition belongs to the tenant, not the experiment.
     expect(
       await db.select({ id: metricDefinitions.id }).from(metricDefinitions),
@@ -771,6 +807,10 @@ describe("experiment.delete", () => {
     expect(await db.select({ id: variants.id }).from(variants)).toEqual([]);
     expect(await db.select({ id: experimentMetrics.id }).from(experimentMetrics)).toEqual([]);
     expect(await db.select({ id: rollups.id }).from(rollups)).toEqual([]);
+    expect(await db.select({ id: rollupFacts.id }).from(rollupFacts)).toEqual([]);
+    expect(await db.select({ id: dimensionSets.id }).from(dimensionSets)).toEqual([
+      { id: "__all__" },
+    ]);
     expect(
       await db.select({ id: metricDefinitions.id }).from(metricDefinitions),
     ).toEqual([{ id: metricId }]);

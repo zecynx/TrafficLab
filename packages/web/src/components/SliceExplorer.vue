@@ -13,14 +13,16 @@ import {
   formatMissingRate,
   sliceStatusLabelKey,
 } from "../utils/slice-format";
+import {
+  buildSliceRows,
+  UNKNOWN_DIMENSION_VALUE,
+  type SliceRow,
+} from "../utils/slice-rows";
 import type {
   SliceAggregation,
   SliceDimension,
-  SliceMetricComparison,
   SliceReport,
   SliceStatus,
-  SliceValueResult,
-  SliceVariantResult,
 } from "../utils/slice-types";
 
 const props = defineProps<{
@@ -36,9 +38,6 @@ const DIMENSIONS: SliceDimension[] = [
   "category_l1",
   "intent_type",
 ];
-
-/** Reserved core value for facts whose dimension could not be resolved. */
-const UNKNOWN_DIMENSION_VALUE = "__unknown__";
 
 const dimension = ref<SliceDimension>("device");
 const report = ref<SliceReport | null>(null);
@@ -87,97 +86,10 @@ watch(
   { immediate: true },
 );
 
-/** One table row: a slice value × one non-control variant. */
-interface SliceRow {
-  key: string;
-  value: string;
-  n: number;
-  variantKey: string | null;
-  controlValue: number | null;
-  variantValue: number | null;
-  upliftRel: number | null;
-  upliftAbs: number | null;
-  ciLow: number | null;
-  ciHigh: number | null;
-  pValue: number | null;
-  significant: boolean;
-  status: SliceStatus;
-  reasons: string[];
-  aggregation: SliceAggregation | null;
-}
-
-/**
- * The report is requested with the primary metric id, so that metric is the
- * one to show. Fall back to the variant's own primary metric, then its first
- * metric, when the request was not narrowed.
- */
-function pickMetric(
-  variant: SliceVariantResult | null,
-): SliceMetricComparison | null {
-  if (variant === null) return null;
-  const requestedId = props.primaryMetricId;
-  if (requestedId !== null) {
-    const requested = variant.metrics.find(
-      (metric) => metric.metric_id === requestedId,
-    );
-    if (requested !== undefined) return requested;
-  }
-  return (
-    variant.metrics.find((metric) => metric.is_primary) ??
-    variant.metrics[0] ??
-    null
-  );
-}
-
-function buildRow(
-  slice: SliceValueResult,
-  variant: SliceVariantResult | null,
-): SliceRow {
-  const metric = pickMetric(variant);
-  const isTreatment = variant !== null && !variant.is_control;
-  return {
-    key: `${slice.value}:${variant?.variant_key ?? "__none__"}`,
-    value:
-      slice.value === UNKNOWN_DIMENSION_VALUE
-        ? t("page.sliceExplorer.unknownValue")
-        : slice.value,
-    n: slice.n,
-    variantKey: isTreatment ? variant.variant_key : null,
-    controlValue: metric?.control_value ?? null,
-    variantValue: isTreatment ? (metric?.variant_value ?? null) : null,
-    upliftRel: isTreatment ? (metric?.uplift_rel ?? null) : null,
-    upliftAbs: isTreatment ? (metric?.uplift_abs ?? null) : null,
-    ciLow: isTreatment ? (metric?.ci_low ?? null) : null,
-    ciHigh: isTreatment ? (metric?.ci_high ?? null) : null,
-    pValue: isTreatment ? (metric?.p_value ?? null) : null,
-    significant: isTreatment ? (metric?.significant ?? false) : false,
-    status: slice.status,
-    reasons: slice.insufficient_reasons,
-    aggregation: metric?.aggregation ?? null,
-  };
-}
-
-/**
- * R8: experiments may have several non-control variants, so emit one row per
- * slice value × non-control variant. A slice with no treatment variant still
- * gets one row with the variant columns blank.
- */
 const rows = computed<SliceRow[]>(() => {
   const payload = report.value;
   if (payload === null) return [];
-
-  const result: SliceRow[] = [];
-  for (const slice of payload.values) {
-    const treatments = slice.variants.filter((variant) => !variant.is_control);
-    if (treatments.length === 0) {
-      result.push(buildRow(slice, null));
-      continue;
-    }
-    for (const variant of treatments) {
-      result.push(buildRow(slice, variant));
-    }
-  }
-  return result;
+  return buildSliceRows(payload, props.primaryMetricId);
 });
 
 const columns = computed<UiTableColumn<SliceRow>[]>(() => [
@@ -251,19 +163,13 @@ function formatSignedPercent(value: number | null): string {
   return `${percent > 0 ? "+" : ""}${percent}%`;
 }
 
-function formatSignedNumber(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return "—";
-  const rounded = Math.round(value * 10_000) / 10_000;
-  return `${rounded > 0 ? "+" : ""}${rounded}`;
-}
-
-/** Relative uplift when available; absolute delta only as a display fallback. */
+/**
+ * The column is explicitly relative, so a missing relative uplift stays
+ * missing instead of falling back to an absolute delta.
+ */
 function formatUplift(row: SliceRow): string {
   if (row.upliftRel !== null && Number.isFinite(row.upliftRel)) {
     return formatSignedPercent(row.upliftRel);
-  }
-  if (row.upliftAbs !== null && Number.isFinite(row.upliftAbs)) {
-    return formatSignedNumber(row.upliftAbs);
   }
   return "—";
 }
@@ -279,6 +185,24 @@ function statusVariant(
   if (status === "ok") return "success";
   if (status === "srm_breached") return "danger";
   return "warning";
+}
+
+const REASON_LABEL_KEYS = {
+  no_data: "page.sliceExplorer.reasons.no_data",
+  small_sample: "page.sliceExplorer.reasons.small_sample",
+  srm_breached: "page.sliceExplorer.reasons.srm_breached",
+  no_primary_metric: "page.sliceExplorer.reasons.no_primary_metric",
+} as const;
+
+/** Map stable reason codes to localized labels; unknown codes stay raw. */
+function reasonLabel(reason: string): string {
+  const key = REASON_LABEL_KEYS[reason as keyof typeof REASON_LABEL_KEYS];
+  return key === undefined ? reason : t(key);
+}
+
+function badgeTitle(row: SliceRow): string | undefined {
+  if (row.reasons.length === 0) return undefined;
+  return row.reasons.map(reasonLabel).join(", ");
 }
 </script>
 
@@ -314,17 +238,19 @@ function statusVariant(
       :rows="rows"
       row-key="key"
       :loading="loading"
-      :empty-text="
-        error
-          ? t('page.sliceExplorer.error')
-          : t('page.sliceExplorer.empty')
-      "
+      :empty-text="t('page.sliceExplorer.empty')"
     >
       <template #loading>
         {{ t("page.sliceExplorer.loading") }}
       </template>
       <template #cell-value="{ row }">
-        <code class="slice-explorer__value">{{ row.value }}</code>
+        <code class="slice-explorer__value">
+          {{
+            row.value === UNKNOWN_DIMENSION_VALUE
+              ? t("page.sliceExplorer.unknownValue")
+              : row.value
+          }}
+        </code>
       </template>
       <template #cell-n="{ row }">
         <span class="slice-explorer__mono">{{ row.n }}</span>
@@ -369,7 +295,7 @@ function statusVariant(
       <template #cell-status="{ row }">
         <UiBadge
           :variant="statusVariant(row.status)"
-          :title="row.reasons.join(', ')"
+          :title="badgeTitle(row)"
         >
           {{ t(sliceStatusLabelKey(row.status)) }}
         </UiBadge>

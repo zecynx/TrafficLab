@@ -20,10 +20,11 @@ const reportSlicesInputSchema = z.object({
 /**
  * Per-dimension slice measurement for one experiment.
  *
- * Unlike `report.get`, a no-metric experiment is not an error here: slices are
- * still a valid `insufficient_data` report (every value carries
- * `no_primary_metric`), so the handler deliberately skips the `no_metrics`
- * guard. Cross-tenant ids stay indistinguishable from unknown ones (404).
+ * Unlike `report.get`, a no-metric experiment is not an error here: the
+ * handler deliberately skips the `no_metrics` guard. With facts present the
+ * report still returns values, each marked `insufficient_data` with
+ * `no_primary_metric`; with no facts it returns an empty value list.
+ * Cross-tenant ids stay indistinguishable from unknown ones (404).
  */
 export const reportSlices = defineAction<
   z.input<typeof reportSlicesInputSchema>,

@@ -11,12 +11,14 @@ import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
+  dimensionSets,
   experimentMetrics,
   experiments,
   layers,
   memberships,
   metricDefinitions,
   reportSnapshots,
+  rollupFacts,
   rollups,
   tenants,
   users,
@@ -28,7 +30,9 @@ import {
 } from "../src/demo/gate";
 import {
   DEMO_ADMIN_USER_ID,
+  DEMO_CTR_METRIC_ID,
   DEMO_PASSWORD,
+  DEMO_RUNNING_EXPERIMENT_ID,
   DEMO_TENANT_ID,
   seedDemo,
 } from "../src/demo/seed";
@@ -52,6 +56,8 @@ beforeEach(async () => {
   await db.delete(auditLogs);
   await db.delete(reportSnapshots);
   await db.delete(rollups);
+  await db.delete(rollupFacts);
+  await db.delete(dimensionSets);
   await db.delete(experimentMetrics);
   await db.delete(configVersions);
   await db.delete(variants);
@@ -309,6 +315,39 @@ describe("handleDemoReset", () => {
     // Re-running the reset produces exactly the same row counts.
     await handleDemoReset(db, passwords, coreConfigFromEnv(demoEnv));
     expect(await tableCounts()).toEqual(countsBefore);
+  });
+
+  it("wipes dimensional facts for demo experiments before reseeding", async () => {
+    await seedDemo(db, passwords);
+
+    await db.insert(dimensionSets).values({
+      id: "__all__",
+      dimensionsJson: "{}",
+      device: "__all__",
+      market: "__all__",
+      categoryL1: "__all__",
+      intentType: "__all__",
+    });
+    await db.insert(rollupFacts).values({
+      id: "demo-fact-reset",
+      experimentId: DEMO_RUNNING_EXPERIMENT_ID,
+      variantKey: "control",
+      metricId: DEMO_CTR_METRIC_ID,
+      day: "2026-12-08",
+      source: "ingest",
+      dimensionSetId: "__all__",
+      numerator: 1,
+      denominator: 10,
+      eventCount: 10,
+      exposureCount: 10,
+      triggeredCount: 0,
+    });
+
+    // Without the fact delete this throws the `rollup_facts` FK violation.
+    await handleDemoReset(db, passwords, coreConfigFromEnv(demoEnv));
+
+    expect(await db.select({ id: rollupFacts.id }).from(rollupFacts)).toEqual([]);
+    expect(await demoExperiments()).toHaveLength(3);
   });
 
   it("never touches another tenant's data", async () => {

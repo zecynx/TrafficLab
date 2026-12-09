@@ -30,6 +30,8 @@ describe("dimension set persistence and facts", () => {
     const { db, close } = openTestDb();
     try {
       const fixture = await seedDimensionFixture(db);
+      // Twice: the reserved set insert must be idempotent.
+      await ensureAllDimensionSet(db);
       await ensureAllDimensionSet(db);
       await ensureDimensionSets(db, [values, values]);
       const rows = await db.select().from(dimensionSets);
@@ -45,11 +47,11 @@ describe("dimension set persistence and facts", () => {
         source: "ingest",
         dimensionSetId: set.id,
         numerator: 1,
-        denominator: 1,
-        sumSquares: 0,
-        eventCount: 1,
-        exposureCount: 1,
-        triggeredCount: 0,
+        denominator: 2,
+        sumSquares: 3,
+        eventCount: 4,
+        exposureCount: 5,
+        triggeredCount: 6,
       };
 
       await writeRollupFacts(db, [fact], "add");
@@ -58,15 +60,41 @@ describe("dimension set persistence and facts", () => {
         and(eq(rollupFacts.experimentId, fixture.experimentId), eq(rollupFacts.dimensionSetId, set.id)),
       );
       expect(facts).toHaveLength(1);
-      expect(facts[0]!.numerator).toBe(2);
-      expect(facts[0]!.eventCount).toBe(2);
+      expect(facts[0]).toMatchObject({
+        numerator: 2,
+        denominator: 4,
+        sumSquares: 6,
+        eventCount: 8,
+        exposureCount: 10,
+        triggeredCount: 12,
+      });
 
-      await writeRollupFacts(db, [{ ...fact, numerator: 5, eventCount: 5 }], "overwrite");
+      await writeRollupFacts(
+        db,
+        [
+          {
+            ...fact,
+            numerator: 5,
+            denominator: 6,
+            sumSquares: 7,
+            eventCount: 8,
+            exposureCount: 9,
+            triggeredCount: 10,
+          },
+        ],
+        "overwrite",
+      );
       facts = await db.select().from(rollupFacts).where(
         and(eq(rollupFacts.experimentId, fixture.experimentId), eq(rollupFacts.dimensionSetId, set.id)),
       );
-      expect(facts[0]!.numerator).toBe(5);
-      expect(facts[0]!.eventCount).toBe(5);
+      expect(facts[0]).toMatchObject({
+        numerator: 5,
+        denominator: 6,
+        sumSquares: 7,
+        eventCount: 8,
+        exposureCount: 9,
+        triggeredCount: 10,
+      });
     } finally {
       close();
     }
