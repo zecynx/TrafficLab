@@ -64,6 +64,19 @@ describe("Cloudflare adapter", () => {
     expect(buildServices(nonDemoEnv).config.demoMode).toBe(false);
   });
 
+  it("uses the demo password hasher only when DEMO_MODE is exactly true", async () => {
+    const demo = buildServices({ ...testEnv, DEMO_MODE: "true" } as Env);
+    const demoHash = await demo.passwords.hash("demo2026");
+    expect(demoHash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+    expect(demo.eventsQueue).toBe(testEnv.EVENTS_QUEUE);
+
+    const nonDemoHash = await buildServices({
+      ...testEnv,
+      DEMO_MODE: "1",
+    } as Env).passwords.hash("secret");
+    expect(nonDemoHash.startsWith("$argon2")).toBe(true);
+  });
+
   it("handleScheduled dispatches the demo cron through waitUntil", async () => {
     const pending: Promise<unknown>[] = [];
     const controller = {
