@@ -6,11 +6,13 @@ import type { EventInput, EventIngestMessage } from "../src/actions/event";
 import { bucketFor } from "../src/bucketing/hash";
 import { createDb } from "../src/db/client";
 import {
+  dimensionSets,
   eventDedup,
   experimentMetrics,
   experiments,
   layers,
   metricDefinitions,
+  rollupFacts,
   rollups,
   tenants,
   variants,
@@ -261,6 +263,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await db.delete(rollups);
+  await db.delete(rollupFacts);
+  await db.delete(dimensionSets);
   await db.delete(experimentMetrics);
   await db.delete(metricDefinitions);
   await db.delete(variants);

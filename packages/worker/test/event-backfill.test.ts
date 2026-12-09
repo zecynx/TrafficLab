@@ -8,10 +8,12 @@ import { actionBase } from "./support/action-base";
 import {
   auditLogs,
   configVersions,
+  dimensionSets,
   experimentMetrics,
   experiments,
   layers,
   metricDefinitions,
+  rollupFacts,
   rollups,
   setupState,
   tenants,
@@ -193,6 +195,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.delete(auditLogs);
   await db.delete(rollups);
+  await db.delete(rollupFacts);
+  await db.delete(dimensionSets);
   await db.delete(experimentMetrics);
   await db.delete(metricDefinitions);
   await db.delete(configVersions);

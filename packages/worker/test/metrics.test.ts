@@ -6,6 +6,7 @@ import { createDb } from "../src/db/client";
 import {
   auditLogs,
   configVersions,
+  dimensionSets,
   eventDedup,
   eventWebhooks,
   experimentMetrics,
@@ -13,6 +14,7 @@ import {
   layers,
   memberships,
   metricDefinitions,
+  rollupFacts,
   rollups,
   setupState,
   tenants,
@@ -153,6 +155,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.delete(auditLogs);
   await db.delete(rollups);
+  await db.delete(rollupFacts);
+  await db.delete(dimensionSets);
   await db.delete(experimentMetrics);
   await db.delete(metricDefinitions);
   await db.delete(configVersions);
@@ -453,6 +457,57 @@ describe("metric actions via HTTP bridge", () => {
         { id: referenced.id },
         { cookie },
       ),
+    ).toMatchObject({ status: 200 });
+  });
+
+  it("keeps a metric referenced only by a rollup fact → 409 metric_in_use", async () => {
+    const cookie = await register();
+    const factOnly = await createMetricBody(cookie, {
+      name: "fact only",
+      event_name: "purchase",
+      aggregation: "rate",
+      direction: "higher_better",
+    });
+
+    const { tenantId, userId } = await tenantAndUser();
+    const layerId = await makeLayer(cookie);
+    const experimentId = await seedExperiment(tenantId, userId, layerId);
+
+    // The metric is referenced by a dimensional fact only: no experiment link
+    // and no report-of-record rollup. The delete guard must still see it.
+    await db.insert(dimensionSets).values({
+      id: "__all__",
+      dimensionsJson: "{}",
+      device: "__all__",
+      market: "__all__",
+      categoryL1: "__all__",
+      intentType: "__all__",
+    });
+    await db.insert(rollupFacts).values({
+      id: "fact-only",
+      experimentId,
+      variantKey: "control",
+      metricId: factOnly.id,
+      day: "2024-01-01",
+      source: "ingest",
+      dimensionSetId: "__all__",
+      numerator: 1,
+      denominator: 10,
+      eventCount: 10,
+      exposureCount: 10,
+      triggeredCount: 0,
+    });
+
+    const blocked = await postJson(
+      "/api/actions/metric.delete",
+      { id: factOnly.id },
+      { cookie },
+    );
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ error: "metric_in_use" });
+
+    expect(
+      await postJson("/api/actions/metric.get", { id: factOnly.id }, { cookie }),
     ).toMatchObject({ status: 200 });
   });
 

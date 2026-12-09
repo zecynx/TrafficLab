@@ -60,7 +60,7 @@ const trustReadPermission: Permission = {
 };
 
 /** A live report is readable by every authenticated tenant member. */
-const reportReadPermission: Permission = {
+export const reportReadPermission: Permission = {
   kind: "role",
   roles: ["tenant_admin", "experimenter", "viewer"],
 };

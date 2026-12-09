@@ -4,7 +4,7 @@ import { memberships, tenants, users } from "../src/db/schema";
 import { openTestDb } from "./support/sqlite";
 
 describe("Database port (better-sqlite3)", () => {
-  it("applies every migration and exposes the 21 business tables", async () => {
+  it("applies every migration and exposes the 23 business tables", async () => {
     const { db, close } = openTestDb();
     try {
       const rows = await db.allSql<{ name: string }>(
@@ -15,9 +15,11 @@ describe("Database port (better-sqlite3)", () => {
             ORDER BY name`,
       );
       const names = rows.map((row) => row.name);
-      expect(names).toHaveLength(21);
+      expect(names).toHaveLength(23);
       expect(names).toContain("tenants");
       expect(names).toContain("qj_rounds");
+      expect(names).toContain("dimension_sets");
+      expect(names).toContain("rollup_facts");
     } finally {
       close();
     }

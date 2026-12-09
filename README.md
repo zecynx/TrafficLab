@@ -55,6 +55,7 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | 分桶配置包 | M8 已交付 | `assignment.export`：`trafficlab.bucketing-config/v1` JSON，含 salt、running 区间、变体、算法常量与 100 条测试向量；任意已认证角色可下载 |
 | 入口（landing / dashboard） | M8 已交付 | 匿名 `/` 为公开 landing；已登录 `/` 跳转 `/overview` 仪表盘；demo 部署显示演示入口 |
 | npm 发布流水线 | M8 已交付 | `v*` tag → 测试 / 构建 → 版本校验 → `NPM_TOKEN` 存在时发布 SDK / MCP；缺失时提示并跳过，已发布版本自动跳过 |
+| 搜索实验维度切片 | Phase 1 已交付 | 增量测量表 `dimension_sets` + `rollup_facts`；`report.slices` 按 `device` / `market` / `category_l1` / `intent_type` 切片，实验详情页 Slice explorer 展示逐切片 SRM、95% CI 与数据质量徽标；整体报告仍读 `rollups` |
 
 ## 架构：命令层为中心
 
@@ -883,6 +884,14 @@ curl -sS https://trafficlab.example.com/v1/actions/report.get \
 - `guardrails[]` 每个元素对应「一个 guardrail 指标 × 一个非对照变体」，字段为 `metric_id`、`name`、`variant_key`、`direction`、`control_value`、`variant_value`、`p_value`、`breached`。
 - `alerts[]` 是紧凑告警列表：SRM 异常为 `{ "type": "srm_breached", "text": "分流比例与期望不符" }`；guardrail 为 `{ "type": "guardrail_breached", "text": "...", "metric_id": "...", "variant_key": "..." }`。同一份 `alerts` 会写入快照，供列表页徽标使用。
 - `computed_at` 是本次实时计算的 ISO 时间戳。
+
+#### 维度切片（Phase 1 起）
+
+Phase 1 新增**增量**测量表 `dimension_sets` 与 `rollup_facts`，由事件入库与回填双写维度事实；**整体报告仍只读 `rollups`**，`report.get` 口径不变。`report.slices` 按四个启用维度计算逐切片报告：`device`、`market`、`category_l1`、`intent_type`；实验详情页的 Slice explorer 以维度切换展示。
+
+- 每个切片独立计算各变体的 `n`、指标 uplift 与 95% 置信区间，并单独做切片级 SRM；`status` 为 `ok` / `insufficient_data` / `srm_breached`。
+- 数据质量徽标展示**缺失维度率**与**覆盖率**；Phase 1 内 `coverage` 恒为 `unknown`（原因 `context_sampling_not_configured`），**不会**写成 `0`。
+- 明确限制：切片 `n` 与 SRM 依赖一个已挂载、以 `exposure` 为分母的 rate/count 曝光指标；只有 mean 指标而没有曝光观测的实验，在 Phase 3 的 unit facts 到位前会显示 `no_data`。回填（backfill）数据只有整体 `__all__` 口径，**不进入切片**，也不计入缺失率（以 `backfill_facts_excluded` 计数呈现）；切片 `n` 基于曝光**观测次数**，不是去重 unit 数（R6）。`query_set` / `frequency` 维度属于 Phase 2；unit 级 SRM、CUPED 与 cluster-robust 标准误属于 Phase 3。
 
 #### 刷新机制
 

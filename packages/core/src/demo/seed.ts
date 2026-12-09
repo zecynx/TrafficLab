@@ -14,6 +14,7 @@ import {
   metricDefinitions,
   qjRounds,
   reportSnapshots,
+  rollupFacts,
   rollups,
   setupState,
   tenants,
@@ -124,6 +125,11 @@ async function wipeDemoTenant(db: Database): Promise<void> {
       .delete(reportSnapshots)
       .where(inArray(reportSnapshots.experimentId, demoExperimentIds)),
     tx.delete(rollups).where(inArray(rollups.experimentId, demoExperimentIds)),
+    // Dimensional facts reference both the experiment and metric definitions.
+    // `dimension_sets` are shared canonical tuples, so they are not deleted.
+    tx
+      .delete(rollupFacts)
+      .where(inArray(rollupFacts.experimentId, demoExperimentIds)),
     tx
       .delete(qjRounds)
       .where(inArray(qjRounds.experimentId, demoExperimentIds)),

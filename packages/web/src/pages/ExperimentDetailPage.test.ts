@@ -29,6 +29,27 @@ function isOffStep(value: number, constraint: NumberConstraint): boolean {
   return Math.abs(steps - Math.round(steps)) > 1e-6;
 }
 
+describe("report slice explorer integration", () => {
+  it("imports SliceExplorer and passes the experiment and primary metric", () => {
+    expect(source).toContain(
+      'import SliceExplorer from "../components/SliceExplorer.vue";',
+    );
+    expect(source).toContain("<SliceExplorer");
+    expect(source).toContain(':experiment-id="experiment.id"');
+    expect(source).toContain(':primary-metric-id="report.primary_metric_id"');
+  });
+
+  it("renders the slice explorer after the guardrails section", () => {
+    const guardrailsEnd = source.indexOf("guardrailsEmpty");
+    const explorer = source.indexOf("<SliceExplorer");
+    const conclusion = source.indexOf('class="report-conclusion"');
+
+    expect(guardrailsEnd).toBeGreaterThan(-1);
+    expect(explorer).toBeGreaterThan(guardrailsEnd);
+    expect(conclusion).toBeGreaterThan(explorer);
+  });
+});
+
 /**
  * Native form validation silently blocks "保存修改" when a number input is
  * off-step, so every percentage the edit dialog pre-fills must be accepted.

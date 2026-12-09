@@ -32,6 +32,29 @@ export interface EventInput {
   event_name: string;
   ts: number;
   props?: Record<string, unknown>;
+  /** Request context carrying the Phase 1 dimension values. */
+  context?: EventContext;
+}
+
+/**
+ * Dimension-bearing subset of the Phase 0 context envelope.
+ *
+ * Full envelope validation remains Phase 2 work; this is the type source of
+ * truth hosts use when attaching request context to an event.
+ */
+export interface EventContext {
+  device?: "desktop" | "mobile" | "tablet" | "unknown" | string;
+  market?: string;
+  category_id?: string;
+  intent_types?: string[];
+  frequency_bucket?: string;
+  query_set_id?: string;
+  branded?: boolean;
+  eligible?: boolean;
+  assigned?: boolean;
+  triggered?: boolean;
+  exposed?: boolean;
+  query_hash?: string;
 }
 
 /** One `event-ingest` queue message carries the whole request's valid rows. */

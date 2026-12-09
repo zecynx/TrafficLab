@@ -8,12 +8,14 @@ import { createDb } from "../src/db/client";
 import { actionBase } from "./support/action-base";
 import {
   auditLogs,
+  dimensionSets,
   eventDedup,
   experimentMetrics,
   eventWebhooks,
   experiments,
   layers,
   metricDefinitions,
+  rollupFacts,
   rollups,
   tenants,
   users,
@@ -183,6 +185,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.delete(auditLogs);
   await db.delete(rollups);
+  await db.delete(rollupFacts);
+  await db.delete(dimensionSets);
   await db.delete(experimentMetrics);
   await db.delete(metricDefinitions);
   await db.delete(variants);

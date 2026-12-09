@@ -5,6 +5,7 @@ import { useRoute, useRouter } from "vue-router";
 import { api } from "../api/client";
 import { apiErrorMessage } from "../api/error-message";
 import AdminModal from "../components/AdminModal.vue";
+import SliceExplorer from "../components/SliceExplorer.vue";
 import { useAuthStore } from "../stores/auth";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
@@ -2151,6 +2152,11 @@ async function submitDelete(): Promise<void> {
               </template>
             </UiTable>
           </section>
+
+          <SliceExplorer
+            :experiment-id="experiment.id"
+            :primary-metric-id="report.primary_metric_id"
+          />
 
           <section
             class="report-conclusion"

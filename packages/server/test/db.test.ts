@@ -29,14 +29,14 @@ function tableNames(raw: ReturnType<typeof openDatabase>["raw"]): string[] {
 }
 
 describe("sqlite database port", () => {
-  it("applies the shared core migrations and exposes 21 tables", () => {
+  it("applies the shared core migrations and exposes 23 tables", () => {
     const { raw, db } = openDatabase(databasePath);
 
     try {
       migrateDatabase(db);
 
       const names = tableNames(raw);
-      expect(names).toHaveLength(21);
+      expect(names).toHaveLength(23);
       expect(names).toEqual(
         expect.arrayContaining(["tenants", "users", "memberships", "experiments"]),
       );
@@ -123,7 +123,7 @@ describe("sqlite database port", () => {
         sql`select name from users where id = ${"user-1"}`,
       );
       expect(rows).toEqual([{ name: "Ada" }]);
-      expect(tableNames(second.raw)).toHaveLength(21);
+      expect(tableNames(second.raw)).toHaveLength(23);
     } finally {
       second.raw.close();
     }
