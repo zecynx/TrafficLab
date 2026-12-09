@@ -32,11 +32,12 @@ export function extractDimensionValues(event: {
   const props = event.props ?? {};
 
   const device = normalizeDimensionValue(context.device ?? props.device);
+  const primaryIntent = Array.isArray(context.intent_types) ? context.intent_types[0] : undefined;
 
   return {
     device: DEVICE_VALUES.has(device) ? device : UNKNOWN_DIMENSION_VALUE,
     market: normalizeDimensionValue(context.market ?? props.market),
     category_l1: normalizeDimensionValue(context.category_id ?? props.category_l1 ?? props.category_id),
-    intent_type: normalizeDimensionValue(context.intent_types?.[0] ?? props.intent_type),
+    intent_type: normalizeDimensionValue(primaryIntent ?? props.intent_type),
   };
 }
