@@ -154,10 +154,10 @@ pnpm --filter worker exec wrangler secret put DEMO_RESET_TOKEN --env demo  # 可
 
 1. 在临时目录创建 SQLite 文件，调用 `openDatabase` + `migrateDatabase` 应用 core 迁移；
 2. 用 `createDemoPasswordHasher()` 调用 `seedDemo(db, hasher)`；
-3. 用 `sqlite3 <file> ".dump --data-only --nosys"` 导出数据；
-4. 过滤 `__drizzle_migrations` 行；
+3. 用 `better-sqlite3` 逐表 `SELECT *` 序列化为 SQL（等价于 `.dump --data-only`，避免依赖外部 `sqlite3` CLI）；
+4. 跳过 `__drizzle_migrations` 与 `sqlite_*` 表；
 5. 在文件头加 `PRAGMA defer_foreign_keys=ON;`；
-6. 生成“先清空、再插入”的 SQL：按依赖逆序 `DELETE FROM` 所有应用表（排除 `__drizzle_migrations` / `sqlite_*`），再按正序插入；这样每次部署都会刷新 demo 数据，旧的 Argon2 hash、过期 rollup 不会残留；
+6. 生成“先清空、再插入”的 SQL：按依赖逆序 `DELETE FROM` 所有应用表，再按正序插入；这样每次部署都会刷新 demo 数据，旧的 Argon2 hash、过期 rollup 不会残留；
 7. 输出到参数指定路径。
 
 因为 Cloudflare 上只部署 demo，`trafficlab` D1 是**专用 demo 库**；整库清空是可接受的。若未来要部署默认环境，必须另建数据库，不能复用 demo 库。CI 在远程迁移之后执行：
