@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 把 `main` 部署成一个只在 Cloudflare 免费计划上运行的 `trafficlab-demo`：tag `v*` 触发 QJ 式 preflight + artifact 复用 + D1 seed + `wrangler deploy --env demo`，demo 不接 Queues、不跑 Cron、登录使用 demo 专用轻量哈希。
+**Goal:** 把 `main` 部署成一个只在 Cloudflare 免费计划上运行的 `trafficlab-demo`：tag `v*` 触发 QJ 式 preflight + artifact 复用 + D1 seed + `wrangler deploy --env demo`，demo 使用共享 `event-ingest` Queue、不跑 Cron、登录使用 demo 专用轻量哈希。
 
 **Architecture:** Worker 适配层在 `DEMO_MODE=true` 时选择 demo PasswordHasher；demo 与默认环境共用 `event-ingest` Queue；demo 数据由 CI 在 Node 侧用 SQLite 生成“清空 + 插入”的 seed SQL，再 `wrangler d1 execute --file` 导入；CI 在 tag 上优先复用 main 的 `web-dist` artifact，只部署 `--env demo`。
 
@@ -488,7 +488,7 @@ git commit -m "ci: deploy the free demo on version tags"
 - 「发布流程」219–246：tag 只触发 Cloudflare demo 部署；npm 发布改为手动 `pnpm --filter ... publish`，保留 `check-release-versions` 作为手动校验；版本号不再与 tag 强绑定到 npm。
 - 「CI 自动部署」248–264：按 QJ 式描述 `preflight`（main 复用/红灯拒绝/local 回退）、`web-dist` artifact、tag-only `deploy --env demo`、`deploy-demo` 并发、Docker 只在普通 push/PR。
 - 「demo 模式」406–433：改为共享 `trafficlab` D1/KV 与 `event-ingest` Queue、`crons = []`、CI 每次部署 seed、workers.dev、`DEMO_MODE=true`、demo PBKDF2 登录、手动 reset 为 best-effort；删除 `trafficlab-demo` 独立数据库/`event-ingest-demo` 的旧说明。
-- 新增/改写「Cloudflare demo 部署（免费计划）」runbook：`wrangler d1 create trafficlab`、`wrangler kv namespace create SESSIONS`、`wrangler queues create event-ingest`、把同一组 id/queue 填入顶层与 `[env.demo]`、`wrangler secret put CREDENTIAL_KEY --env demo`、可选 `DEMO_RESET_TOKEN`、GitHub secrets `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`、推 `v*` tag、部署后 smoke 与 demo 登录；明确 demo 使用 Queues 免费额度、不跑 Cron。
+- 新增/改写「Cloudflare demo 部署（免费计划）」runbook：`wrangler d1 create trafficlab`、`wrangler kv namespace create SESSIONS`、`wrangler queues create event-ingest`、把同一组 id/queue 填入顶层与 `[env.demo]`、`wrangler secret put CREDENTIAL_KEY --env demo`、可选 `DEMO_RESET_TOKEN`、GitHub secrets `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`、推 `v*` tag、部署后 smoke 与 demo 登录；明确 demo 使用 Queues 免费额度、不跑 Cron，且**只部署 demo Worker 消费 `event-ingest`，默认环境不要同时部署**（Cloudflare 每个队列只允许一个 consumer 配置生效）。
 - 「开发与验证」1263–1272：`wrangler deploy --dry-run --env demo` 的说明改为共享 `event-ingest` queue、无 cron；增加 `pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql`。
 - 保留 Cloudflare 默认环境、Node/Docker 自托管、D1 备份章节，标注 demo 与默认环境资源隔离要求。
 

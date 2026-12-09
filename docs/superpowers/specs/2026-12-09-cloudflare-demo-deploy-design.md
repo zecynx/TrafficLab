@@ -259,7 +259,7 @@ pnpm --filter worker exec wrangler d1 execute DB --remote --env demo --file /tmp
 | tag 无 main CI | 未测试代码被部署 | preflight 未找到绿色 run 时回退在 tag 上跑全套检查；红灯拒绝 |
 | main CI 超时/artifact 过期 | 部署卡住或失败 | preflight 超时直接失败并提示重跑；artifact 下载失败回退本地 web build |
 | 并发 tag | 迁移/seed/部署竞态 | `deploy` job 使用全局 `deploy-demo` concurrency，串行执行 |
-| 共享 D1/KV | 未来默认环境与 demo 数据混用 | 当前只部署 demo；文档明确默认环境需另建资源 |
+| 共享 D1/KV/Queue | 未来默认环境与 demo 数据/consumer 冲突 | 当前只部署 demo；Cloudflare 每个队列只允许一个 consumer；文档明确默认环境需另建资源且不要与 demo 同时部署 |
 | 首次 provisioning 手工步骤多 | 漏填 ID/secret | runbook 清单 + dry-run + smoke |
 | npm 发布被移除 | sdk/mcp 暂不能自动发版 | 保留手动脚本与文档；后续可另加 `workflow_dispatch` |
 
