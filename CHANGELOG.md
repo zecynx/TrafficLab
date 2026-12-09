@@ -8,6 +8,18 @@ TrafficLab 的所有重要变更记录在此文件。
 
 ## [Unreleased]
 
+### Changed
+
+- **发布**：tag `v*` 只触发 Cloudflare demo 部署，不再运行 `publish-npm`；`@trafficlab/sdk`
+  与 `@trafficlab/mcp` 改为维护者手动发布，`check-release-versions.mjs` 仅用于发布前校验。
+- **demo 环境**：`[env.demo]` 复用顶层 `trafficlab` D1、`SESSIONS` KV 与 `event-ingest`
+  Queue，不再创建 `trafficlab-demo` D1 / `event-ingest-demo` Queue；
+  `[env.demo.triggers].crons = []`，关闭每日重置，改由 CI 在每次部署时导入
+  `demo:seed-sql` 生成的 seed SQL。
+- **demo 登录与事件管线**：demo 使用 PBKDF2-SHA256 轻量密码哈希（默认环境仍为 Argon2），
+  适配 Workers Free 10 ms CPU；事件管线使用 Queues 免费额度（约 10k ops/天），按
+  best-effort 运行，手动 `POST /v1/demo/reset` 仅作运维兜底。
+
 ## [1.0.0] - 2026-12-09
 
 M9「平台解耦与 Node 自部署」：把平台中立的核心、Cloudflare Worker 适配器与

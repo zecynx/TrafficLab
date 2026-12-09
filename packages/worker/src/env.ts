@@ -18,7 +18,7 @@ declare global {
       CREDENTIAL_KEY?: string;
       /**
        * Demo instance master switch, set only via the wrangler `[env.demo]`
-       * environment. When !== "true" every demo feature (write guard, daily
+       * environment. When !== "true" every demo feature (write guard, manual
        * reseed, demo-only surfaces) is inert — self-hosted deployments are
        * completely unaffected.
        */

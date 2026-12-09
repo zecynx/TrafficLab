@@ -2,11 +2,87 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
+  # Tag pushes only. A tag run reuses the web bundle from the green `main` CI
+  # run for the same commit, so the tag itself proves the shipped artifact.
+  # A red main run blocks the deploy; a missing run (or a cancelled/skipped
+  # one) falls back to running tests and the web build in this tag run.
+  preflight:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.lookup.outputs.mode }}
+      run_id: ${{ steps.lookup.outputs.run_id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Find the main CI run for this commit
+        id: lookup
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 44); do
+            run=$(gh run list \
+              --workflow ci.yml \
+              --commit "$GITHUB_SHA" \
+              --branch main \
+              --limit 1 \
+              --json databaseId,status,conclusion \
+              --jq '.[0] // {}')
+
+            run_id=$(printf '%s' "$run" | jq -r '.databaseId // empty')
+            status=$(printf '%s' "$run" | jq -r '.status // empty')
+            conclusion=$(printf '%s' "$run" | jq -r '.conclusion // empty')
+
+            if [ -z "$run_id" ]; then
+              if [ "$attempt" -ge 4 ]; then
+                echo "::notice::No main CI run found for $GITHUB_SHA; building locally."
+                echo "mode=local" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            elif [ "$status" = "completed" ]; then
+              case "$conclusion" in
+                success)
+                  echo "::notice::Reusing green main CI run $run_id for the web bundle."
+                  echo "mode=reuse" >> "$GITHUB_OUTPUT"
+                  echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+                cancelled|skipped)
+                  echo "::notice::Main CI run $run_id was $conclusion; building locally."
+                  echo "mode=local" >> "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+                *)
+                  echo "::error::Main CI run $run_id for $GITHUB_SHA concluded '$conclusion'; refusing to deploy."
+                  exit 1
+                  ;;
+              esac
+            fi
+
+            if [ "$attempt" -lt 44 ]; then
+              sleep 15
+            fi
+          done
+
+          echo "::error::Main CI run for $GITHUB_SHA did not finish within the polling window."
+          exit 1
+
   test:
     runs-on: ubuntu-latest
+    needs: [preflight]
+    if: always() && !cancelled() && (!startsWith(github.ref, 'refs/tags/') || needs.preflight.outputs.mode == 'local')
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -34,6 +110,8 @@ jobs:
 
   build-web:
     runs-on: ubuntu-latest
+    needs: [preflight]
+    if: always() && !cancelled() && (!startsWith(github.ref, 'refs/tags/') || needs.preflight.outputs.mode == 'local')
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -43,13 +121,24 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web build
+      # Main uploads the bundle that tag runs reuse; a tag run without a
+      # reusable main run uploads its own fallback build for the deploy job.
+      - name: Upload web bundle
+        if: github.ref == 'refs/heads/main' || needs.preflight.outputs.mode == 'local'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: packages/web/dist
+          if-no-files-found: error
 
-  # Every push/PR, once tests and the web build are green. This is the first
+  # Every push/PR, once tests and the web build are green. Never on a tag: tags
+  # only ship the demo, and Docker is the self-hosted path. This is the first
   # real docker build/run for the Node + SQLite image, so keep it hermetic:
   # no registry, no secrets, a named data volume and bounded health polling.
   docker:
     runs-on: ubuntu-latest
     needs: [test, build-web]
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     steps:
       - uses: actions/checkout@v4
       - name: Build image
@@ -102,56 +191,30 @@ jobs:
           docker rm -f trafficlab-ci || true
           docker volume rm trafficlab-ci-data || true
 
-  # Tag pushes only. The tag is the release contract: `vX.Y.Z` must equal the
-  # version of every package the tag publishes, or the job fails before any
-  # publish. Missing NPM_TOKEN is a notice, not a failure, so forks and first
-  # releases stay green; an already-published version is skipped so re-running
-  # a tag is safe.
-  publish-npm:
-    runs-on: ubuntu-latest
-    needs: [test, build-web]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
-      - run: pnpm install --frozen-lockfile
-      - run: node scripts/check-release-versions.mjs "$GITHUB_REF_NAME"
-      - run: pnpm --filter @trafficlab/sdk build && pnpm --filter @trafficlab/mcp build
-      - name: Publish if NPM_TOKEN is configured
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::notice::NPM_TOKEN is not configured; skipping npm publish."
-            exit 0
-          fi
-          publish_if_new() {
-            name="$1"
-            dir="$2"
-            version=$(node -p "require('./$dir/package.json').version")
-            if npm view "$name@$version" version >/dev/null 2>&1; then
-              echo "skip $name@$version (already published)"
-            else
-              pnpm --filter "$name" publish --access public --no-git-checks
-            fi
-          }
-          publish_if_new @trafficlab/sdk packages/sdk
-          publish_if_new @trafficlab/mcp packages/mcp
-
-  # Tag pushes only, and only when the Cloudflare secrets are configured.
-  # deploy.sh applies remote D1 migrations BEFORE `wrangler deploy`, so code
-  # and schema ship together; `needs` keeps a red main branch from deploying.
+  # `v*` tags only. A tag publishes nothing to npm; it ships the free Cloudflare
+  # demo. `mode=reuse` trusts the green main run (whose artifact is the web
+  # bundle below); `mode=local` re-ran tests and the build, so both must pass.
+  # The shared `event-ingest` queue is bound, never created, by the demo.
   deploy:
     runs-on: ubuntu-latest
-    needs: [test, build-web]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [preflight, test, build-web]
+    if: >-
+      always() && !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.preflight.result == 'success' &&
+      (
+        needs.preflight.outputs.mode == 'reuse' ||
+        (
+          needs.preflight.outputs.mode == 'local' &&
+          needs.test.result == 'success' &&
+          needs.build-web.result == 'success'
+        )
+      )
+    permissions:
+      contents: read
+      actions: read
     concurrency:
-      group: deploy-production
+      group: deploy-demo
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -168,14 +231,152 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured; skipping deploy."
+            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured; skipping demo deploy."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
           else
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Remote migrate → build web → deploy
+
+      # Artifact misses are not fatal: the next step rebuilds the bundle from
+      # this tag's checkout instead of shipping stale or missing assets.
+      - name: Download web bundle from the green main run
+        id: download_reuse
+        if: steps.gate.outputs.deploy == 'true' && needs.preflight.outputs.mode == 'reuse'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: packages/web/dist
+          run-id: ${{ needs.preflight.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download web bundle from this run
+        id: download_local
+        if: steps.gate.outputs.deploy == 'true' && needs.preflight.outputs.mode == 'local'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: packages/web/dist
+
+      - name: Rebuild web bundle locally
+        if: steps.gate.outputs.deploy == 'true' && (steps.download_reuse.outcome == 'failure' || steps.download_local.outcome == 'failure')
+        run: pnpm --filter web build
+
+      - name: Apply demo database migrations
         if: steps.gate.outputs.deploy == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: bash packages/worker/scripts/deploy.sh
+        run: pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo --force
+
+      - name: Reseed the demo database
+        if: steps.gate.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql
+          pnpm --filter worker exec wrangler d1 execute DB --remote --env demo --file /tmp/demo-seed.sql --yes
+
+      - name: Deploy worker and assets
+        if: steps.gate.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm --filter worker exec wrangler deploy --env demo
+
+      - name: Resolve demo URL
+        id: demo_url
+        if: steps.gate.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEMO_URL: ${{ vars.DEMO_URL }}
+        run: |
+          set -euo pipefail
+          if [ -n "${DEMO_URL:-}" ]; then
+            echo "url=${DEMO_URL%/}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          response=$(curl -fsS \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")
+          subdomain=$(printf '%s' "$response" | jq -r '.result.subdomain // empty')
+          if [ -z "$subdomain" ]; then
+            echo "::error::Could not resolve the workers.dev subdomain; set the DEMO_URL repository variable."
+            exit 1
+          fi
+          echo "url=https://trafficlab-demo.$subdomain.workers.dev" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test the demo
+        if: steps.gate.outputs.deploy == 'true'
+        env:
+          BASE_URL: ${{ steps.demo_url.outputs.url }}
+        run: |
+          set -euo pipefail
+
+          redact_session() {
+            sed -E 's/(tl_session=)[^;[:space:]]*/\1[redacted]/g'
+          }
+
+          fail() {
+            echo "::error::$1"
+            echo "--- health ---"
+            cat /tmp/demo-health.json 2>/dev/null || true
+            echo "--- index ---"
+            head -c 500 /tmp/demo-index.html 2>/dev/null || true
+            echo "--- demo status ---"
+            cat /tmp/demo-status.json 2>/dev/null || true
+            echo "--- login headers (session redacted) ---"
+            redact_session < /tmp/demo-login-headers 2>/dev/null || true
+            echo "--- login body ---"
+            cat /tmp/demo-login-body 2>/dev/null || true
+            exit 1
+          }
+
+          # `wrangler deploy` returns before the new version is necessarily
+          # serving every edge. Retry briefly so propagation lag is not a
+          # deploy failure, but stay bounded so a broken deploy still fails.
+          ready=0
+          for attempt in $(seq 1 10); do
+            if curl -fsS "$BASE_URL/v1/health" -o /tmp/demo-health.json \
+              && curl -fsS "$BASE_URL/" -o /tmp/demo-index.html; then
+              if grep -q '"ok":true' /tmp/demo-health.json \
+                && grep -qi '<div id="app">' /tmp/demo-index.html; then
+                ready=1
+                break
+              fi
+            fi
+            if [ "$attempt" -lt 10 ]; then
+              sleep 2
+            fi
+          done
+          if [ "$ready" -ne 1 ]; then
+            fail "Demo did not become ready at $BASE_URL after 10 attempts"
+          fi
+
+          curl -fsS "$BASE_URL/v1/health" -o /tmp/demo-health.json \
+            || fail "GET /v1/health failed"
+          grep -q '"ok":true' /tmp/demo-health.json \
+            || fail "/v1/health did not return ok:true"
+
+          curl -fsS "$BASE_URL/" -o /tmp/demo-index.html \
+            || fail "GET / failed"
+          grep -qi '<div id="app">' /tmp/demo-index.html \
+            || fail "GET / did not return the SPA shell"
+
+          curl -fsS "$BASE_URL/v1/demo/status" -o /tmp/demo-status.json \
+            || fail "GET /v1/demo/status failed"
+          grep -q '"demo":true' /tmp/demo-status.json \
+            || fail "/v1/demo/status did not report demo:true"
+
+          curl -fsS -D /tmp/demo-login-headers -o /tmp/demo-login-body \
+            -X POST "$BASE_URL/v1/auth/login" \
+            -H 'content-type: application/json' \
+            --data '{"email":"demo-admin@trafficlab.dev","password":"demo2026"}' \
+            || fail "POST /v1/auth/login failed"
+          grep -qi '^set-cookie:.*tl_session=' /tmp/demo-login-headers \
+            || fail "login did not set the tl_session cookie"
+
+          echo "Demo smoke test passed for $BASE_URL"

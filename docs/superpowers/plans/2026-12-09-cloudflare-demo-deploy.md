@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 把 `main` 部署成一个只在 Cloudflare 免费计划上运行的 `trafficlab-demo`：tag `v*` 触发 QJ 式 preflight + artifact 复用 + D1 seed + `wrangler deploy --env demo`，demo 不接 Queues、不跑 Cron、登录使用 demo 专用轻量哈希。
+**Goal:** 把 `main` 部署成一个只在 Cloudflare 免费计划上运行的 `trafficlab-demo`：tag `v*` 触发 QJ 式 preflight + artifact 复用 + D1 seed + `wrangler deploy --env demo`，demo 使用共享 `event-ingest` Queue、不跑 Cron、登录使用 demo 专用轻量哈希。
 
-**Architecture:** Worker 适配层在 `DEMO_MODE=true` 时选择 demo PasswordHasher，并在缺少 `EVENTS_QUEUE` 时注入明确失败的 disabled queue；demo 数据由 CI 在 Node 侧用 SQLite 生成“清空 + 插入”的 seed SQL，再 `wrangler d1 execute --file` 导入；CI 在 tag 上优先复用 main 的 `web-dist` artifact，只部署 `--env demo`。
+**Architecture:** Worker 适配层在 `DEMO_MODE=true` 时选择 demo PasswordHasher；demo 与默认环境共用 `event-ingest` Queue；demo 数据由 CI 在 Node 侧用 SQLite 生成“清空 + 插入”的 seed SQL，再 `wrangler d1 execute --file` 导入；CI 在 tag 上优先复用 main 的 `web-dist` artifact，只部署 `--env demo`。
 
 **Tech Stack:** TypeScript、Hono、Drizzle、Cloudflare Workers/D1/KV、better-sqlite3、WebCrypto PBKDF2、Vitest、GitHub Actions、Wrangler 4、pnpm 10、Node 22.12。
 
@@ -13,9 +13,8 @@
 ## Global Constraints
 
 - 只部署 demo：`wrangler deploy --env demo`，Worker 名 `trafficlab-demo`；不部署默认环境。
-- demo 不启用 Cloudflare Queues；`[env.demo]` 无 queue binding，顶层 queue 只服务本地/测试。
-- demo 使用 Workers Free：D1 + KV 免费额度；不购买 Paid，不依赖付费 CPU。
-- `[env.demo]` 与顶层共用一份 D1 `trafficlab` 与 KV `SESSIONS`；两处 `database_name = "trafficlab"`。
+- demo 使用 Cloudflare 免费额度（D1 + KV + Queues 10k ops/天）；不购买 Paid，不依赖付费 CPU。
+- `[env.demo]` 与顶层共用一份 D1 `trafficlab`、KV `SESSIONS` 与 Queue `event-ingest`；两处 `database_name = "trafficlab"`，queue 名称均为 `event-ingest`。
 - `[env.demo.triggers] crons = []`；demo 不跑 Cron，CI seed 是唯一权威数据来源。
 - 只有 `DEMO_MODE === "true"` 使用 demo PBKDF2（1,000 次、16 字节 salt、32 字节输出、`pbkdf2-sha256$1000$...`）；默认环境继续 Argon2。
 - tag `v*` 只触发 Cloudflare demo 部署；tag 不发布 npm、不跑 Docker。Docker 只在普通 push/PR 跑。
@@ -27,8 +26,8 @@
 
 ## Review Focus
 
-- **缺少 `EVENTS_QUEUE`**：demo Worker 仍能启动，`event.ingest` 必须明确失败并返回 500（`events_queue_not_configured`），不能启动崩溃或静默丢事件。Task 2 覆盖。
-- **`DEMO_MODE` 缺失或非 `"true"`**：必须继续使用 Argon2 与真实 queue binding，demo 弱哈希/disabled queue 不得泄漏到默认环境。Task 2 覆盖。
+- **Queue 映射**：demo 与默认环境都必须把 `EVENTS_QUEUE` 映射到共享的 `event-ingest`；事件上报/consumer 逻辑不变，demo 轻量流量在免费额度内属于 best-effort。Task 2/3 覆盖。
+- **`DEMO_MODE` 缺失或非 `"true"`**：必须继续使用 Argon2，demo 弱哈希不得泄漏到默认环境。Task 2 覆盖。
 - **畸形/旧格式密码 hash**：`verify` 返回 `false` 而不是抛错；重新部署的 seed 必须替换旧 hash。Task 1 与 Task 4 覆盖。
 - **seed 在非空、外键开启的 D1 上重复执行**：清空/插入顺序不得触发 FK 失败，`__drizzle_migrations` 不得被改，重复执行后行数稳定。Task 4 覆盖。
 - **tag 部署边界**：main 红灯/超时、artifact 过期、两个 tag 并发、secrets 缺失时不得部署未测试代码或产生竞态。Task 5 用静态检查与 YAML 解析覆盖，Task 6 跑全量验证。
@@ -111,17 +110,15 @@ git commit -m "feat(core): add demo-only password hasher"
 
 ---
 
-### Task 2: Worker demo adapter (queue fallback + hasher selection)
+### Task 2: Worker demo password hasher
 
 **Files:**
-- Create: `packages/worker/src/adapters/cloudflare/disabled-queue.ts`
-- Modify: `packages/worker/src/env.ts`（`EVENTS_QUEUE?: Queue`）
 - Modify: `packages/worker/src/adapters/cloudflare/services.ts`
 - Test: `packages/worker/test/adapter.test.ts`
 
 **Interfaces:**
 - Consumes: Task 1 的 `createDemoPasswordHasher`。
-- Produces: `createDisabledQueue(): JobQueue<EventIngestMessage>`；`buildServices(env)` 在 demo 模式返回 demo hasher，在缺 queue 时返回 disabled queue。
+- Produces: `buildServices(env)` 在 `DEMO_MODE=true` 时返回 demo hasher；`eventsQueue` 仍映射 `env.EVENTS_QUEUE`（共享 `event-ingest`）。
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -129,71 +126,42 @@ git commit -m "feat(core): add demo-only password hasher"
 
 ```ts
 it("uses the demo password hasher only when DEMO_MODE is exactly true", async () => {
-  const demo = await buildServices({
-    ...testEnv,
-    DEMO_MODE: "true",
-  } as Env).passwords.hash("demo2026");
-  expect(demo.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+  const demo = buildServices({ ...testEnv, DEMO_MODE: "true" } as Env);
+  const demoHash = await demo.passwords.hash("demo2026");
+  expect(demoHash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+  expect(demo.eventsQueue).toBe(testEnv.EVENTS_QUEUE);
 
-  const nonDemo = await buildServices({
+  const nonDemoHash = await buildServices({
     ...testEnv,
     DEMO_MODE: "1",
   } as Env).passwords.hash("secret");
-  expect(nonDemo.startsWith("$argon2")).toBe(true);
-});
-
-it("falls back to a disabled queue when EVENTS_QUEUE is absent", async () => {
-  const services = buildServices({
-    ...testEnv,
-    EVENTS_QUEUE: undefined,
-  } as Env);
-
-  await expect(
-    services.eventsQueue.send({ events: [] }),
-  ).rejects.toThrow("events_queue_not_configured");
-  await expect(
-    services.eventsQueue.sendBatch([{ body: { events: [] } }]),
-  ).rejects.toThrow("events_queue_not_configured");
+  expect(nonDemoHash.startsWith("$argon2")).toBe(true);
 });
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [ ] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter worker test test/adapter.test.ts`
-Expected: FAIL — demo hash 不是 PBKDF2，缺 queue 时 `send` 抛 TypeError 而不是目标错误。
+Expected: FAIL — demo hash 由 Argon2 生成，不是 `pbkdf2-sha256$1000$`。
 
-- [ ] **Step 3: Implement the adapter**
+- [ ] **Step 3: Implement the hasher selection**
 
-- `disabled-queue.ts`：
-
-```ts
-import type { EventIngestMessage, JobQueue } from "@trafficlab/core/ports";
-
-const fail = async (): Promise<never> => {
-  throw new Error("events_queue_not_configured");
-};
-
-export function createDisabledQueue(): JobQueue<EventIngestMessage> {
-  return { send: fail, sendBatch: fail };
-}
-```
-
-- `env.ts`：`EVENTS_QUEUE?: Queue;`，注释写明 demo 不配置。
-- `services.ts`：
+`packages/worker/src/adapters/cloudflare/services.ts`：
 
 ```ts
 const config = coreConfigFromEnv(env);
 return {
   db: createDb(env),
   sessions: env.SESSIONS,
-  eventsQueue: (env.EVENTS_QUEUE ??
-    createDisabledQueue()) as unknown as Services["eventsQueue"],
+  eventsQueue: env.EVENTS_QUEUE as unknown as Services["eventsQueue"],
   passwords: config.demoMode
     ? createDemoPasswordHasher()
     : { hash: hashPassword, verify: verifyPassword },
   config,
 };
 ```
+
+`env.ts` 与 queue 映射保持现状（`EVENTS_QUEUE: Queue` 必填）。
 
 - [ ] **Step 4: Run focused tests and typecheck**
 
@@ -207,8 +175,8 @@ Expected: PASS；tsc 无输出。
 - [ ] **Step 5: Commit**
 
 ```bash
-git add packages/worker/src/adapters/cloudflare/disabled-queue.ts packages/worker/src/env.ts packages/worker/src/adapters/cloudflare/services.ts packages/worker/test/adapter.test.ts
-git commit -m "feat(worker): add demo queue fallback and password hasher"
+git add packages/worker/src/adapters/cloudflare/services.ts packages/worker/test/adapter.test.ts
+git commit -m "feat(worker): use the demo password hasher in demo mode"
 ```
 
 ---
@@ -219,12 +187,24 @@ git commit -m "feat(worker): add demo queue fallback and password hasher"
 - Modify: `packages/worker/wrangler.toml`
 
 **Interfaces:**
-- Produces: `[env.demo]` 使用共享 `trafficlab` D1/KV、无 queue、`crons = []`；顶层 queue 保留。
+- Produces: `[env.demo]` 使用共享 `trafficlab` D1/KV 与 `event-ingest` queue、`crons = []`；顶层资源与 queue 保留。
 
 - [ ] **Step 1: Update the demo block**
 
 - `[[env.demo.d1_databases]]` 的 `database_name` 改为 `"trafficlab"`（`database_id` 仍由用户回填）。
-- 删除 `[[env.demo.queues.producers]]` 与 `[[env.demo.queues.consumers]]` 整段。
+- 把 `[[env.demo.queues.producers]]` / `[[env.demo.queues.consumers]]` 改成与顶层相同的共享队列：
+
+```toml
+[[env.demo.queues.producers]]
+binding = "EVENTS_QUEUE"
+queue = "event-ingest"
+
+[[env.demo.queues.consumers]]
+queue = "event-ingest"
+max_batch_size = 10
+max_retries = 3
+```
+
 - 把 `[env.demo.triggers]` 改为：
 
 ```toml
@@ -235,7 +215,7 @@ crons = []
 ```
 
 - 保留 `[env.demo.vars] DEMO_MODE = "true"` 与 `[env.demo.assets]`。
-- 更新文件顶部/`[env.demo]` 注释：demo 不再有独立 DB/queue，也不再每日重置。
+- 更新文件顶部/`[env.demo]` 注释：demo 与默认共享 D1/KV/Queue，不再每日重置。
 
 - [ ] **Step 2: Verify config and bundle**
 
@@ -244,13 +224,13 @@ Run:
 pnpm --filter worker exec wrangler deploy --env demo --dry-run
 grep -n "event-ingest-demo\|trafficlab-demo" packages/worker/wrangler.toml
 ```
-Expected: dry-run 成功；binding 列表只有 `SESSIONS`、`DB`、`ASSETS`、`DEMO_MODE`，没有 `EVENTS_QUEUE`；`grep` 只命中 `name = "trafficlab-demo"`，没有独立数据库名/queue。
+Expected: dry-run 成功；binding 列表包含 `SESSIONS`、`DB`、`EVENTS_QUEUE`（`event-ingest`）、`ASSETS`、`DEMO_MODE`；`grep` 只命中 `name = "trafficlab-demo"`，没有 `event-ingest-demo`。
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add packages/worker/wrangler.toml
-git commit -m "chore(worker): make demo environment queue-free and cron-free"
+git commit -m "chore(worker): share d1 kv and queue with the demo environment"
 ```
 
 ---
@@ -457,7 +437,7 @@ deploy:
   2. secrets gate（`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` 缺失 → notice + `deploy=false`，job 不红）；
   3. `mode=reuse` 用 `run-id` 下载 `web-dist`；`mode=local` 下载本 run artifact；两个下载步骤 `continue-on-error: true`；
   4. 任一下载失败时 `pnpm --filter web build` 兜底（不重跑测试）；
-  5. `pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo --yes`；
+  5. `pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo --force`；
   6. `pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql`，再 `pnpm --filter worker exec wrangler d1 execute DB --remote --env demo --file /tmp/demo-seed.sql --yes`；
   7. `pnpm --filter worker exec wrangler deploy --env demo`；
   8. URL：`DEMO_URL` 仓库变量优先；否则 `curl` `https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain`，拼 `https://trafficlab-demo.<subdomain>.workers.dev`；
@@ -480,7 +460,7 @@ Expected: 全部通过，输出 `yaml ok`。
 - [ ] **Step 4: Verify demo packaging still works**
 
 Run: `pnpm --filter worker exec wrangler deploy --env demo --dry-run`
-Expected: 成功；binding 列表无 queue。
+Expected: 成功；binding 列表包含 `EVENTS_QUEUE` → `event-ingest`。
 
 - [ ] **Step 5: Commit**
 
@@ -507,23 +487,23 @@ git commit -m "ci: deploy the free demo on version tags"
 - 特性矩阵第 36、57 行的 npm 发布描述：tag 不再发布 npm；改为“手动发布/按需”。
 - 「发布流程」219–246：tag 只触发 Cloudflare demo 部署；npm 发布改为手动 `pnpm --filter ... publish`，保留 `check-release-versions` 作为手动校验；版本号不再与 tag 强绑定到 npm。
 - 「CI 自动部署」248–264：按 QJ 式描述 `preflight`（main 复用/红灯拒绝/local 回退）、`web-dist` artifact、tag-only `deploy --env demo`、`deploy-demo` 并发、Docker 只在普通 push/PR。
-- 「demo 模式」406–433：改为共享 `trafficlab` D1/KV、无 queue、`crons = []`、CI 每次部署 seed、workers.dev、`DEMO_MODE=true`、demo PBKDF2 登录、手动 reset 为 best-effort；删除 `trafficlab-demo` 独立数据库/`event-ingest-demo` 的旧说明。
-- 新增/改写「Cloudflare demo 部署（免费计划）」runbook：`wrangler d1 create trafficlab`、`wrangler kv namespace create SESSIONS`、把同一组 id 填入顶层与 `[env.demo]`、`wrangler secret put CREDENTIAL_KEY --env demo`、可选 `DEMO_RESET_TOKEN`、GitHub secrets `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`、推 `v*` tag、部署后 smoke 与 demo 登录；明确不需要创建 queue、demo 不跑 Cron。
-- 「开发与验证」1263–1272：`wrangler deploy --dry-run --env demo` 的说明改为无 queue/无 cron；增加 `pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql`。
+- 「demo 模式」406–433：改为共享 `trafficlab` D1/KV 与 `event-ingest` Queue、`crons = []`、CI 每次部署 seed、workers.dev、`DEMO_MODE=true`、demo PBKDF2 登录、手动 reset 为 best-effort；删除 `trafficlab-demo` 独立数据库/`event-ingest-demo` 的旧说明。
+- 新增/改写「Cloudflare demo 部署（免费计划）」runbook：`wrangler d1 create trafficlab`、`wrangler kv namespace create SESSIONS`、`wrangler queues create event-ingest`、把同一组 id/queue 填入顶层与 `[env.demo]`、`wrangler secret put CREDENTIAL_KEY --env demo`、可选 `DEMO_RESET_TOKEN`、GitHub secrets `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`、推 `v*` tag、部署后 smoke 与 demo 登录；明确 demo 使用 Queues 免费额度、不跑 Cron，且**只部署 demo Worker 消费 `event-ingest`，默认环境不要同时部署**（Cloudflare 每个队列只允许一个 consumer 配置生效）。
+- 「开发与验证」1263–1272：`wrangler deploy --dry-run --env demo` 的说明改为共享 `event-ingest` queue、无 cron；增加 `pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql`。
 - 保留 Cloudflare 默认环境、Node/Docker 自托管、D1 备份章节，标注 demo 与默认环境资源隔离要求。
 
 - [ ] **Step 2: Update CONTRIBUTING**
 
 - 「发布」134–175：tag 只部署 demo；npm 发布改为手动步骤；CI 结构改为 preflight/artifact/tag-only demo deploy；删除 `publish-npm` 自动发布描述。
 - 「数据库迁移」84–85 与「demo reset」178：同步 demo 不再每日 Cron、CI seed 的说明。
-- 增加免费计划限制：10ms CPU、demo PBKDF2、无 Queues、无 Cron。
+- 增加免费计划限制：10ms CPU、demo PBKDF2、Queues 10k ops/天免费额度、无 Cron。
 
 - [ ] **Step 3: Update CHANGELOG**
 
 在 `## [Unreleased]` 下增加 `### Changed`：
 - tag `v*` 只触发 Cloudflare demo 部署；npm 发布改为手动。
-- `[env.demo]` 复用 `trafficlab` D1/KV、移除 Queues、关闭 Cron；CI 每次部署导入 demo seed SQL。
-- demo-only PBKDF2 登录与 disabled queue 行为。
+- `[env.demo]` 复用 `trafficlab` D1/KV 与 `event-ingest` Queue、关闭 Cron；CI 每次部署导入 demo seed SQL。
+- demo-only PBKDF2 登录；事件管线走 Queues 免费额度、best-effort。
 
 - [ ] **Step 4: Run full verification**
 
@@ -541,7 +521,7 @@ git diff --exit-code packages/core/src/bucketing/vectors.ts
 pnpm --filter worker exec wrangler deploy --env demo --dry-run
 pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/trafficlab-demo-seed.sql
 ```
-Expected: 全部通过；dry-run 无 queue binding；seed 文件非空。
+Expected: 全部通过；dry-run 绑定 `EVENTS_QUEUE` → `event-ingest`；seed 文件非空。
 
 - [ ] **Step 5: Commit**
 
@@ -555,6 +535,6 @@ git commit -m "docs: document the free cloudflare demo deployment"
 ## Self-Review
 
 - **Spec coverage:** design §7.1 → Task 3；§7.2 → Tasks 1–2；§7.3 → Task 4；§7.4 → Task 5；§7.5/§7.6 → Task 6；§7.7 → Task 6 Step 4。首次 provisioning 与 tag 推送属于用户手动 runbook，写在 README/CONTRIBUTING（Task 6）。
-- **Review Focus mapping:** missing queue → Task 2；non-demo behavior → Task 2；malformed hash → Task 1；seed FK/idempotency → Task 4；tag edge cases → Task 5 static checks + Task 6 full verification。
-- **Type consistency:** `createDemoPasswordHasher`、`createDisabledQueue`、`buildDemoSeedSql` 在后续任务中使用同一名称与签名。
-- **Out of scope:** npm 自动发布、默认环境部署、自定义域名、Queues、Cron、Docker 改动均未进入任务。
+- **Review Focus mapping:** queue mapping → Task 2/3；non-demo behavior → Task 2；malformed hash → Task 1；seed FK/idempotency → Task 4；tag edge cases → Task 5 static checks + Task 6 full verification。
+- **Type consistency:** `createDemoPasswordHasher`、`buildDemoSeedSql` 在后续任务中使用同一名称与签名。
+- **Out of scope:** npm 自动发布、默认环境部署、自定义域名、Cron、Docker 改动均未进入任务。

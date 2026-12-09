@@ -9,7 +9,7 @@ export { DEMO_GUARDED_ACTIONS } from "../demo/gate";
  * Demo-instance vandalism guard, modelled on the QueryJudge precedent. The
  * demo accounts are fully interactive for the experiment workflow, but
  * destructive commands are denied so one visitor cannot gut the instance for
- * everyone before the daily reseed. UX mirrors it by hiding the buttons; this
+ * everyone before the next reseed. UX mirrors it by hiding the buttons; this
  * middleware is the enforcement.
  *
  * Must run after requireAuth (it needs the authenticated actor) and on the

@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M9）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /v1/events` 别名，`/api` 冻结别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。M4 交付统计报告：主指标 uplift 与显著性（z 检验 / Welch t）、SRM、guardrail 判定与建议结论（`report.get` 实时计算）、报告快照刷新（`report.refresh` + Cron 每 30 分钟）、按动作的信任策略（`trust.get` / `trust.set`），以及实验详情报告区与列表告警徽标。M5 交付姐妹项目联动：QueryJudge / CaseLoop 连接器（token AES-256-GCM 加密落库、输出恒脱敏、`CREDENTIAL_KEY` 缺失时 fail-closed）、QueryJudge 逐变体测评编排（`link.qjLaunch` 建轮次 → 导共享查询集与逐变体结果集 → 启动）、轮次追踪与 Cron 每 30 分钟状态同步（`23,53 * * * *`）、`report.get` 的 `qj` 指标区块与 `sb` 合同降级区块、`/links` 连接设置页与实验详情联动区；CaseLoop 逐变体 badcase 对比因对方尚无 variant 标签字段按合同降级隐藏（缺口已记入 CaseLoop backlog）。M6 交付发布打磨：信任策略全量强制执行（dispatch 层对 token 身份生效，`confirm` 动作返回 `403 trust_requires_human`，cookie 会话不受影响；`trust.set` 自身默认 `confirm`，需人类会话先放宽；新增 `/trust` 设置页）、托管 MCP HTTP 传输（`POST /v1/mcp`，JSON-RPC 子集，Bearer 鉴权，与 stdio 同源）、SDK 事件上报（`track` 自动补归属）与配置轮询（`startPolling`）、`@trafficlab/sdk` / `@trafficlab/mcp` npm 发布就绪；并修复实验状态迁移与配置版本竞态，补齐事件入队 128 KiB 守卫、`link.qjFail` 逃生口与 QJ 配置原子写入。M7 交付运营收尾与打磨：租户级运营概览（`ops.summary` + `/overview`）、实验报告导出（`report.export`，CSV / JSON 同源于 `report.get`），以及 QJ 同款的 demo 模式（`[env.demo]` 开关、演示账号破坏性操作 `403 demo_guarded`、每日 03:17 UTC 重置与电商搜索种子场景）；同时关闭 `experiment.update` 的 update↔update 配置版本竞态。M8 交付 QJ 对齐的快速层：`/v1` 正式 API 与冻结的 `/api` 别名（Web / SDK / MCP 默认 `/v1`，SDK 增 `apiPrefix`、MCP 增 `TRAFFICLAB_API_PREFIX`）；测试与 CI 基线（worker 20s / hook 30s 预算、workspace 串行、`tsc --noEmit` 与迁移清单检查）；账号治理（`member.update` 改名 / 角色 / 启停 + last-admin 守卫、token 归属与 `/settings/tokens`、`account.changePassword` 与 `/settings/account`、`sessionVersion` 即时吊销旧会话）；数据出口（租户级 tar.gz 全量导出 `GET /v1/tenant/export`、`assignment.export` 分桶配置包）；入口与 demo（匿名 landing、登录后 `/overview` 仪表盘、`/v1/demo/status` 与 token 保护的 `/v1/demo/reset`）；以及发布工程（CHANGELOG / CONTRIBUTING / SECURITY、tag 版本校验与 `publish-npm` job）。M9 交付平台解耦与 Node 自部署：平台中立的 `@trafficlab/core`（领域动作、路由契约、schema、分桶、统计与导出，通过 `Services` 端口注入宿主能力）、只做 Cloudflare 适配的 `worker`，以及单进程 Node 22 + SQLite 的 `@trafficlab/server`；新增 Docker 镜像与 docker smoke CI、core 边界门禁（禁止 `@cloudflare/*` / `cloudflare:workers` / `drizzle-orm/d1` / `db.batch(` 等 D1 专用代码）、core/server `tsc --noEmit`，并将 root/worker/web/sdk/mcp 版本统一为 `1.0.0`。仓库只交付 demo 能力，不含已部署的在线实例；自托管默认部署不受 demo 逻辑影响，按下方「快速开始」在本地、自己的 Cloudflare 账号或 Docker / Node 运行。
+> **当前进度（M9）**：M1 交付 monorepo 脚手架、以命令层为中心的领域地基、多租户认证、Bearer API token、成员管理、审计日志与最小可用 Web UI；M2 交付分层/实验/变体 CRUD 与状态机、确定性分桶规范与冻结测试向量、assignment API、TypeScript SDK、分配 Playground，以及从动作目录动态生成工具的 MCP server 骨架；M3 交付事件管线（`event.ingest` + `POST /v1/events` 别名，`/api` 冻结别名 → Queue 去重/归属/按日聚合）、指标定义与实验挂载（rate/count/mean + 主指标）、聚合回传（`event.backfill` 覆盖写）、原始事件 webhook 转发、Cron 去重清理与 Web 指标库。M4 交付统计报告：主指标 uplift 与显著性（z 检验 / Welch t）、SRM、guardrail 判定与建议结论（`report.get` 实时计算）、报告快照刷新（`report.refresh` + Cron 每 30 分钟）、按动作的信任策略（`trust.get` / `trust.set`），以及实验详情报告区与列表告警徽标。M5 交付姐妹项目联动：QueryJudge / CaseLoop 连接器（token AES-256-GCM 加密落库、输出恒脱敏、`CREDENTIAL_KEY` 缺失时 fail-closed）、QueryJudge 逐变体测评编排（`link.qjLaunch` 建轮次 → 导共享查询集与逐变体结果集 → 启动）、轮次追踪与 Cron 每 30 分钟状态同步（`23,53 * * * *`）、`report.get` 的 `qj` 指标区块与 `sb` 合同降级区块、`/links` 连接设置页与实验详情联动区；CaseLoop 逐变体 badcase 对比因对方尚无 variant 标签字段按合同降级隐藏（缺口已记入 CaseLoop backlog）。M6 交付发布打磨：信任策略全量强制执行（dispatch 层对 token 身份生效，`confirm` 动作返回 `403 trust_requires_human`，cookie 会话不受影响；`trust.set` 自身默认 `confirm`，需人类会话先放宽；新增 `/trust` 设置页）、托管 MCP HTTP 传输（`POST /v1/mcp`，JSON-RPC 子集，Bearer 鉴权，与 stdio 同源）、SDK 事件上报（`track` 自动补归属）与配置轮询（`startPolling`）、`@trafficlab/sdk` / `@trafficlab/mcp` npm 发布就绪；并修复实验状态迁移与配置版本竞态，补齐事件入队 128 KiB 守卫、`link.qjFail` 逃生口与 QJ 配置原子写入。M7 交付运营收尾与打磨：租户级运营概览（`ops.summary` + `/overview`）、实验报告导出（`report.export`，CSV / JSON 同源于 `report.get`），以及 QJ 同款的 demo 模式（`[env.demo]` 开关、演示账号破坏性操作 `403 demo_guarded`、电商搜索种子场景；M9 起 demo 由 CI 每次部署导入 seed，不再跑每日重置 Cron）；同时关闭 `experiment.update` 的 update↔update 配置版本竞态。M8 交付 QJ 对齐的快速层：`/v1` 正式 API 与冻结的 `/api` 别名（Web / SDK / MCP 默认 `/v1`，SDK 增 `apiPrefix`、MCP 增 `TRAFFICLAB_API_PREFIX`）；测试与 CI 基线（worker 20s / hook 30s 预算、workspace 串行、`tsc --noEmit` 与迁移清单检查）；账号治理（`member.update` 改名 / 角色 / 启停 + last-admin 守卫、token 归属与 `/settings/tokens`、`account.changePassword` 与 `/settings/account`、`sessionVersion` 即时吊销旧会话）；数据出口（租户级 tar.gz 全量导出 `GET /v1/tenant/export`、`assignment.export` 分桶配置包）；入口与 demo（匿名 landing、登录后 `/overview` 仪表盘、`/v1/demo/status` 与 token 保护的 `/v1/demo/reset`）；以及发布工程（CHANGELOG / CONTRIBUTING / SECURITY、tag 版本校验与当时的 `publish-npm` job；M9 起 tag 不再发布 npm）。M9 交付平台解耦与 Node 自部署：平台中立的 `@trafficlab/core`（领域动作、路由契约、schema、分桶、统计与导出，通过 `Services` 端口注入宿主能力）、只做 Cloudflare 适配的 `worker`，以及单进程 Node 22 + SQLite 的 `@trafficlab/server`；新增 Docker 镜像与 docker smoke CI、core 边界门禁（禁止 `@cloudflare/*` / `cloudflare:workers` / `drizzle-orm/d1` / `db.batch(` 等 D1 专用代码）、core/server `tsc --noEmit`，并将 root/worker/web/sdk/mcp 版本统一为 `1.0.0`；同时把 Cloudflare 发布收敛为 **tag `v*` 只部署免费计划 demo**（`trafficlab-demo`，共享 `trafficlab` D1 / `SESSIONS` KV / `event-ingest` Queue、无 Cron、CI 每次部署导入 demo seed），npm 包改为手动发布。Cloudflare 上只提供 demo（`trafficlab-demo`）；默认环境与 Node/Docker 自托管仍由用户自行部署，按下方「快速开始」在本地、自己的 Cloudflare 账号或 Docker / Node 运行。
 
 详细设计见 [docs/2026-12-05-traffic-lab-design.md](docs/2026-12-05-traffic-lab-design.md)；搜索实验 Phase 0 契约见 [contracts/search/README.md](contracts/search/README.md)。
 
@@ -33,7 +33,7 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | 分配 Playground | M2 已交付 | `/playground`：粘贴 unit_id，批量预览桶号/实验/变体/payload |
 | MCP server | M2 已交付；M6 托管 HTTP | `@trafficlab/mcp`（`packages/mcp`）stdio server + Worker 托管 `POST /v1/mcp`；工具从动作目录动态生成 |
 | SDK 事件上报与轮询 | M6 已交付 | `track` 按 `unitId` 自动补 `variant_id` / `config_version`、行级容错；`startPolling` 定时刷新配置 |
-| npm 发布就绪 | M6 就绪；M8 流水线 | `@trafficlab/sdk` / `@trafficlab/mcp` 已移除 `private`、`publishConfig.access = "public"`；M8 起 tag 触发 CI 发布 |
+| npm 发布就绪 | M6 就绪；M9 手动发布 | `@trafficlab/sdk` / `@trafficlab/mcp` 已移除 `private`、`publishConfig.access = "public"`；npm 发布改为维护者按需手动执行（`pnpm --filter ... publish`），tag 不再触发发布 |
 | 事件管线 | M3 已交付 | `event.ingest`（单批 ≤500，行级容错）/ `POST /v1/events` 别名 → Queue `event-ingest` 消费（`event_id` 去重、归属解析、UTC 日粒度 rollup） |
 | 指标定义与挂载 | M3 已交付 | `metric.*`；rate / count / mean 三种口径、方向与 guardrail；实验级挂载且恰好一个主指标（`/metrics`、实验详情指标区） |
 | 聚合回传 | M3 已交付 | `event.backfill`（单批 ≤1000 行）；同 `batch_id` 覆盖写，重算重发不双计 |
@@ -47,14 +47,14 @@ TrafficLab 只做**一层简单的壳**。各家公司内部实验基建通常�
 | CaseLoop 联动 | M5 合同降级 | 连接与 `link.test` 可用；逐变体 badcase 对比因 CaseLoop 缺 variant 标签字段降级隐藏（`sb: { enabled: false, reason: "caseloop_pending_variant_tag" }`），待对方 backlog 补齐后启用 |
 | 运营概览 | M7 已交付 | `ops.summary`（任意已认证角色）+ `/overview`：实验状态计数、分层数、当日事件量（近似口径）、活跃告警与最近 10 条结论 |
 | 报告导出 | M7 已交付 | `report.export`：`csv` 返回 `{ csv }`、`json` 返回 `report.get` 载荷；实验详情报告区提供「下载 CSV / 下载 JSON」 |
-| demo 模式 | M7 已交付（能力） | `[env.demo]` 命名环境开启 `DEMO_MODE`：固定演示账号、破坏性操作 `403 demo_guarded`、每日 03:17 UTC 重置；详见「[demo 模式](#demo-模式)」 |
+| demo 模式 | M7 已交付（能力）；M9 部署 | `[env.demo]` 命名环境开启 `DEMO_MODE`：固定演示账号、破坏性操作 `403 demo_guarded`；共享 `trafficlab` D1 / `SESSIONS` KV / `event-ingest` Queue，`crons = []`，CI 每次部署导入 seed，手动 reset 为 best-effort；详见「[demo 模式](#demo-模式)」 |
 | API 版本化 | M8 已交付 | `/v1` 为正式 API，`/api` 为冻结别名，两者路径、响应、状态码与鉴权完全一致；Web / SDK / MCP 默认 `/v1` |
 | 账号治理 | M8 已交付 | `member.update`（改名 / 角色 / 禁用 / 重新启用，`409 last_admin` 守卫）、`account.changePassword`、`sessionVersion` 旧会话即时吊销；`/admin/members`、`/settings/account` |
 | Token 归属 | M8 已交付 | `token.list` 默认只看自己的，`tenant_admin` 可 `all: true`；`token.revoke` 只能吊销自己（admin 例外）；`/settings/tokens`（旧 `/admin/tokens` 重定向） |
 | 租户数据导出 | M8 已交付 | `GET /v1/tenant/export`（`tenant_admin`）：tar.gz + manifest + JSONL，预 gzip 20MB 上限，凭证与 webhook URL 不出包；demo 账号 `403 demo_guarded` |
 | 分桶配置包 | M8 已交付 | `assignment.export`：`trafficlab.bucketing-config/v1` JSON，含 salt、running 区间、变体、算法常量与 100 条测试向量；任意已认证角色可下载 |
 | 入口（landing / dashboard） | M8 已交付 | 匿名 `/` 为公开 landing；已登录 `/` 跳转 `/overview` 仪表盘；demo 部署显示演示入口 |
-| npm 发布流水线 | M8 已交付 | `v*` tag → 测试 / 构建 → 版本校验 → `NPM_TOKEN` 存在时发布 SDK / MCP；缺失时提示并跳过，已发布版本自动跳过 |
+| npm 发布 | M6 就绪；M9 手动 | `@trafficlab/sdk` / `@trafficlab/mcp` 发布改为维护者手动 `pnpm --filter ... publish`；发布前可用 `node scripts/check-release-versions.mjs <tag>` 校验版本，tag 本身不再触发 npm 发布 |
 | 搜索实验维度切片 | Phase 1 已交付 | 增量测量表 `dimension_sets` + `rollup_facts`；`report.slices` 按 `device` / `market` / `category_l1` / `intent_type` 切片，实验详情页 Slice explorer 展示逐切片 SRM、95% CI 与数据质量徽标；整体报告仍读 `rollups` |
 
 ## 架构：命令层为中心
@@ -164,7 +164,7 @@ M5 起姐妹项目连接器需要加密主密钥：只使用 M1–M4 功能时�
 
 ## 部署
 
-生产部署按「先迁移、再构建、最后发布」的顺序执行，保证代码与 schema 一起上线。首次部署还需一次性创建事件管线队列（`wrangler.toml` 已声明 producer/consumer，队列不存在时部署会失败；`deploy.sh` 不会自动创建）：
+默认环境（自己的 Cloudflare 账号自托管）按「先迁移、再构建、最后发布」的顺序执行，保证代码与 schema 一起上线。CI 的 tag 部署只走 demo（见「[demo 模式](#demo-模式)」），默认环境需要手动执行下面的步骤。首次部署还需一次性创建事件管线队列（`wrangler.toml` 已声明 producer/consumer，队列不存在时部署会失败；`deploy.sh` 不会自动创建）：
 
 ```bash
 # 一次性：创建事件管线队列
@@ -180,7 +180,7 @@ bash packages/worker/scripts/deploy.sh
 2. `pnpm --filter web build` —— 构建前端，产物由 `ASSETS` binding 一并上传；
 3. `wrangler deploy` —— 发布 Worker 与静态资源。
 
-不要单独运行 `wrangler deploy`（或根 `pnpm deploy`）：那样会跳过远程迁移与前端构建。部署前请确认 `packages/worker/wrangler.toml` 中已填入真实的 D1 / KV id，并已 `wrangler login`（CI 中则使用 API token）。
+不要单独运行 `wrangler deploy`（或根 `pnpm deploy`）：那样会跳过远程迁移与前端构建。部署前请确认 `packages/worker/wrangler.toml` 中已填入真实的 D1 / KV id，并已 `wrangler login`（在 CI 里手动执行时使用 API token）。
 
 ### 凭据加密密钥（CREDENTIAL_KEY）
 
@@ -208,8 +208,10 @@ cp packages/worker/.dev.vars.example packages/worker/.dev.vars
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
 | Queue | `EVENTS_QUEUE` / `event-ingest` | 事件上报缓冲；producer 与 consumer 同队列（`max_batch_size = 10`、`max_retries = 3`） | `wrangler queues create event-ingest` |
 | Secret | `CREDENTIAL_KEY` | AES-256-GCM 主密钥，加密姐妹项目 link token（64 位 hex 或 32 字节 base64） | `wrangler secret put CREDENTIAL_KEY` |
-| Cron Trigger | `37 3 * * *`、`13,43 * * * *`、`23,53 * * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行；每小时 :13 / :43 刷新 running 实验报告快照；每小时 :23 / :53 同步 QueryJudge 轮次并拉取完结指标 | `wrangler.toml` 的 `[triggers]`，部署后自动生效 |
+| Cron Trigger（默认环境） | `37 3 * * *`、`13,43 * * * *`、`23,53 * * * *` | 每天 03:37 UTC 清理 7 天前的 `event_dedup` 行；每小时 :13 / :43 刷新 running 实验报告快照；每小时 :23 / :53 同步 QueryJudge 轮次并拉取完结指标 | `wrangler.toml` 的 `[triggers]`，部署后自动生效；`[env.demo]` 显式声明 `crons = []`，不跑任何 Cron |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
+
+> **demo 共享与隔离**：`[env.demo]` 与顶层指向同一套 `trafficlab` D1、`SESSIONS` KV 与 `event-ingest` Queue，不创建 `trafficlab-demo` D1 / `event-ingest-demo` Queue。因此该 D1 实际是 demo 专用库（CI 每次部署会清空并重建业务表）；如果要再部署默认环境，必须另建 D1 / KV，且使用另一个队列或停掉 demo 的 consumer——Cloudflare 每个队列只允许一个 consumer 配置生效，不要同时部署 demo 与默认环境 Worker。
 
 > **Cron 去重清理**：`wrangler.toml` 声明 `crons = ["37 3 * * *"]`，Cloudflare 每天 03:37 UTC 触发 `packages/worker/src/cron/cleanup.ts`。它按 500 行一批删除 `created_at` 早于 7 天（`604800` 秒）的 `event_dedup` 记录，并在 `audit_logs` 写一条 `system.dedup_cleanup` 审计（`tenant_id = "system"`，记录删除行数）。该清理只影响去重窗口，不删除 rollup；Cron 无需额外资源或手动配置。
 >
@@ -219,18 +221,18 @@ cp packages/worker/.dev.vars.example packages/worker/.dev.vars
 
 ### 发布流程
 
-发布以 **tag** 为唯一契约：当前发布为 `v1.0.0`（历史版本 `v0.2.0`）。tag 去掉 `v` 后必须等于 `@trafficlab/sdk` 与 `@trafficlab/mcp` 的 `package.json.version`；私有包版本只作记录，不参与 npm 发布。
+发布分成两条独立路径：**tag `v*` 只触发 Cloudflare demo 部署**，**npm 包由维护者手动发布**。当前版本为 `v1.0.0`（历史版本 `v0.2.0`）；tag 与 npm 版本不再强制绑定，`check-release-versions.mjs` 保留为手动发布前的校验工具。
 
 | 发布物 | 版本来源 | 发布方式 |
 | --- | --- | --- |
-| `@trafficlab/sdk` | `packages/sdk/package.json` | tag 触发的 CI `publish-npm`（`NPM_TOKEN` 存在时）；必要时维护者手动 `pnpm --filter @trafficlab/sdk publish` |
-| `@trafficlab/mcp` | `packages/mcp/package.json` | 同上 |
-| 根包 / `worker` / `web` | 各自 `package.json` | 私有包，仅记录版本；由 Cloudflare `deploy` job 发布运行时 |
+| `@trafficlab/sdk` | `packages/sdk/package.json` | 维护者手动 `pnpm --filter @trafficlab/sdk publish`（按需） |
+| `@trafficlab/mcp` | `packages/mcp/package.json` | 维护者手动 `pnpm --filter @trafficlab/mcp publish`（按需） |
+| 根包 / `worker` / `web` | 各自 `package.json` | 私有包，仅记录版本；tag 触发的 Cloudflare `deploy` job 发布 demo 运行时 |
 | `@trafficlab/core` / `@trafficlab/server` | 各自 `package.json` | 私有包（`0.0.0`），不发布 npm，随镜像 / Worker 构建产物交付 |
 
 ```bash
-# 1. 更新 root / worker / web / sdk / mcp 五个 package.json 的 version（1.0.0）与 CHANGELOG 对应小节
-# 2. 校验 tag 与发布包版本（不一致直接 exit 1）
+# 1. 更新 root / worker / web / sdk / mcp 的 version 与 CHANGELOG 对应小节（按需）
+# 2. 可选：手动校验 tag 与发布包版本（不一致直接 exit 1；tag 不再自动校验）
 node scripts/check-release-versions.mjs v1.0.0
 
 # 3. 本地验证
@@ -239,30 +241,32 @@ pnpm --filter @trafficlab/sdk build
 pnpm --filter @trafficlab/mcp build
 pnpm --filter web build
 
-# 4. 提交后打 tag 并推送（不要只推分支）
+# 4. 手动发布 npm 包（按需；推 tag 不会发布 npm）
+pnpm --filter @trafficlab/sdk publish
+pnpm --filter @trafficlab/mcp publish
+
+# 5. 提交后打 tag 并推送（不要只推分支）；tag 只部署 Cloudflare demo
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-版本号、CHANGELOG 与 tag 必须同时更新；CI 在发布前用 `check-release-versions.mjs` 再校验一次，避免「tag 是 v1.0.0、npm 包却是 0.2.0」。
+tag 与 npm 版本解耦后，推 tag 只保证部署 demo，不会自动发布 npm；手动发布前建议先跑 `check-release-versions.mjs`，避免「tag 是 v1.0.0、npm 包却是 0.2.0」的漂移。
 
 ### CI 自动部署
 
-`.github/workflows/ci.yml` 有两个 tag 触发的 job，均要求 `test` 与 `build-web` 先通过：
+`.github/workflows/ci.yml` 采用与 QueryJudge 相同的结构：tag run 先做 `preflight`，复用 `main` 的绿色构建，再把 demo 发布到 Cloudflare。
 
-- **`publish-npm`**：推送 `v*` tag 时运行。先执行 `node scripts/check-release-versions.mjs "$GITHUB_REF_NAME"` 校验 tag 与 `@trafficlab/sdk` / `@trafficlab/mcp` 版本一致，再构建两个包。仓库配置了 `NPM_TOKEN` 时发布；缺失时打印 `::notice::NPM_TOKEN is not configured; skipping npm publish.` 并以 0 退出，不会让 CI 变红。目标版本已存在于 npm 时自动跳过，因此重复推送同一个 tag 是安全的。
-- **`deploy`**：推送 tag（如 `v1.0.0`）时运行，普通分支 push / PR 不部署；另需 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，缺失时打印提示并跳过部署，同样不会让 CI 变红。
+- **`preflight`（仅 tag）**：用 `gh run list` 查找同一 commit 在 `main` 的最近一次 CI run。绿色 → `mode=reuse` 并记录 `run_id`，复用其 `web-dist` artifact；红 / 失败 → 直接失败，拒绝部署；找不到（或已取消 / 跳过）→ `mode=local`，由 tag run 自己跑测试与构建。等待窗口约 11 分钟（每 15 秒轮询），超时失败并提示稍后重跑，不降级为 local（避免和可能变红的 main 赛跑）。
+- **`test` / `build-web`**：普通 push / PR 正常运行；tag 且 `mode=reuse` 时跳过；tag 且 `mode=local` 时正常执行。`build-web` 在 main push 或 tag local 时上传 `web-dist` artifact（`if-no-files-found: error`）。
+- **`deploy`（仅 `v*` tag）**：`needs: [preflight, test, build-web]`；`mode=reuse` 直接下载绿色 main run 的 `web-dist`，`mode=local` 要求 test / build-web 都成功；artifact 下载失败时回退执行 `pnpm --filter web build`。配置了 secrets `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` 时依次执行 `wrangler d1 migrations apply DB --remote --env demo --force` → `pnpm --filter @trafficlab/server demo:seed-sql` 生成 seed SQL 并 `wrangler d1 execute ... --env demo --file ... --yes` → `wrangler deploy --env demo`；缺失 secrets 时打印提示并跳过，不会让 CI 变红。job 使用 `concurrency: deploy-demo`（不取消），避免两个 tag 并发迁移 / seed / 部署同一套资源。部署后解析 `DEMO_URL` 或 workers.dev 子域，smoke `/v1/health`、`/`、`/v1/demo/status` 并用演示账号登录。
+- **`docker`（仅非 tag）**：每次 push / PR 在 `test` 与 `build-web` 通过后构建镜像、起容器，等待 `/v1/health` 并 curl `/` 做冒烟，同时校验非 root 用户、SQLite 落到 `/data` 以及重启容器后仍健康；失败时 dump 容器日志，并始终清理容器与 volume。tag 不构建 Docker，也不推 registry。
 
-部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行。tag 部署直接使用 `packages/worker/wrangler.toml` 中**已提交**的配置，因此真实的（非 secrets 的）D1 `database_id` 与 KV namespace `id` 必须回填并提交到该文件（或在 CI 中注入覆盖）；secrets（如 API token）仍只走 `wrangler secret`。`event-ingest` 队列是一次性资源，CI 不会自动创建，首次 tag 部署前请先执行 `wrangler queues create event-ingest`。发版示例：
+tag 部署直接使用 `packages/worker/wrangler.toml` 中**已提交**的配置，因此真实的（非 secrets 的）D1 `database_id` 与 KV namespace `id` 必须回填并提交到该文件；secrets（`CREDENTIAL_KEY` / `DEMO_RESET_TOKEN`）仍只走 `wrangler secret`。CI 的 `deploy` job 只发布 `[env.demo]`，不会部署默认环境。`event-ingest` 队列是一次性共享资源，CI 只绑定、不会自动创建，首次 tag 部署前请先执行 `wrangler queues create event-ingest`，并确保只有 demo Worker 配置该队列的 consumer（详见「[demo 模式](#demo-模式)」）。
 
 ```bash
 git tag v1.0.0
 git push origin v1.0.0
 ```
-
-CI 的 `deploy` job 只发布默认环境；`[env.demo]` 不参与自动部署，按下一节手动发布。`publish-npm` 与 `deploy` 相互独立：npm 权限或网络问题不会阻塞 Cloudflare 部署，反之亦然。
-
-另有非 tag 的 `docker` job：每次 push / PR 在 `test` 与 `build-web` 通过后构建镜像、起容器，等待 `/v1/health` 并 curl `/` 做冒烟，同时校验非 root 用户、SQLite 落到 `/data` 以及重启容器后仍健康；失败时 dump 容器日志，并始终清理容器与 volume。
 
 ### D1 备份
 
@@ -283,7 +287,7 @@ pnpm --filter worker exec wrangler d1 execute trafficlab --remote \
 ```
 
 - 迁移前后、发版前后各备份一次；备份文件按敏感数据保管，不要提交到仓库。
-- demo 环境使用独立数据库（默认 `trafficlab-demo`），备份 / 恢复时加 `--env demo` 并换成对应数据库名。
+- 在 demo 部署中，`trafficlab` 是 demo 专用数据库（demo 与顶层配置指向同一个 D1）；`--env demo` 的备份 / 恢复操作的是同一个库。demo 每次部署都会被 CI seed 清空重建，不要把 demo 当持久数据；若要再部署默认环境，必须另建 D1 并在 `wrangler.toml` 中换成新 id，不能与 demo 共用。
 - 恢复会覆盖 / 追加现有数据，执行前先停写并确认目标环境；恢复后重新应用 `wrangler d1 migrations list` 检查版本。
 - `GET /v1/tenant/export` 只导出单个租户的业务数据，适合迁移与交付，不包含 D1 级 schema / 系统表，也不保证跨表事务一致性。
 
@@ -316,7 +320,7 @@ curl -fsS http://localhost:3000/v1/health   # {"ok":true}
 | `MIGRATIONS_DIR` | `/app/drizzle` | `packages/core/drizzle` 的迁移目录 |
 | `STATIC_DIR` | `/app/public` | Web 构建产物目录 |
 | `CREDENTIAL_KEY` | 未设置 | 加密 QJ / CaseLoop token 的主密钥；`openssl rand -hex 32`，也接受 32 字节 base64。更换后既有密文无法解密，需要重新录入 token |
-| `DEMO_MODE` | 关闭 | 严格等于 `"true"` 才启用 demo 守卫与每日重置；普通部署保持关闭 |
+| `DEMO_MODE` | 关闭 | 严格等于 `"true"` 才启用 demo 守卫与手动重置；普通部署保持关闭 |
 | `DEMO_RESET_TOKEN` | 未设置 | 开启 `POST /v1/demo/reset` 的 Bearer token 保护；仅用于 demo 环境，明文比较且无速率限制 |
 | `COOKIE_SECURE` | `true` | 默认只通过 HTTPS 发送会话 cookie。仅在本机 / 受信内网走 HTTP 时设 `COOKIE_SECURE=false`；公网绝对不要关闭 |
 
@@ -368,7 +372,7 @@ node packages/server/dist/server.mjs
 
 ## demo 模式
 
-TrafficLab 自带一套**可选**的公开演示能力（沿用 QueryJudge demo 的取舍）：默认完全关闭，只有 `DEMO_MODE === "true"` 时 demo 守卫与每日重置才生效；普通自托管 / 生产部署不受影响。仓库在 `packages/worker/wrangler.toml` 声明了 `[env.demo]` 命名环境（Worker 名 `trafficlab-demo`），但**不包含真实资源 id，也没有已部署的在线实例**，需要按本节步骤在自己的 Cloudflare 账号发布。
+TrafficLab 自带一套**可选**的公开演示能力（沿用 QueryJudge demo 的取舍）：默认完全关闭，只有 `DEMO_MODE === "true"` 时 demo 守卫与手动重置才生效；普通自托管 / 生产部署不受影响。`packages/worker/wrangler.toml` 声明了 `[env.demo]` 命名环境（Worker 名 `trafficlab-demo`），与顶层共享 `trafficlab` D1、`SESSIONS` KV 和 `event-ingest` Queue；文件里仍是占位 id，需要按本节 runbook 在自己的 Cloudflare 账号 provisioning，之后由 tag `v*` 的 CI 部署。
 
 ### 开关与演示账号
 
@@ -396,58 +400,85 @@ Demo 账号调用以下动作会返回 `403 { "error": "demo_guarded" }`。服�
 
 ### 重置节奏与种子场景
 
-- `[env.demo.triggers]` 声明 `17 3 * * *`：每天 **03:17 UTC** 触发 `packages/worker/src/cron/demo-reset.ts`。它先按 demo 租户 / 实验范围清空全部领域数据（包括访客在演示期间创建的行，其他租户不受影响），再重跑 `seedDemo`；重置失败只记录日志，次日自动重试，失败可能留下不完整数据，实例保持降级直到下一次成功重置。
+- **demo 不跑 Cron**：`[env.demo.triggers]` 显式声明 `crons = []`，因此去重清理（`37 3 * * *`）、报告快照刷新（`13,43 * * * *`）、QJ 轮次同步（`23,53 * * * *`）与 demo 重置（`17 3 * * *`）在 demo 环境都不会执行。免费计划只有 10 ms CPU，每日 seed 可能中途超时并留下空库，所以数据刷新改由 **CI 在每次部署时导入 seed SQL**（`pnpm --filter @trafficlab/server demo:seed-sql`）。
+- **手动重置是 best-effort**：`POST /v1/demo/reset` 仍保留，供运维在需要时立即重建 demo 数据；它同样可能因免费计划 CPU 超限失败，不是数据刷新主路径。
 - 种子是确定性的电商搜索场景：
   - **2 个层**：`搜索排序`、`页面 UI`；
   - **3 个实验**：`搜索结果排序 v2`（running）、`搜索结果排序 v1`（concluded，记录了 `rollout treatment` 结论）、`新版筛选组件`（draft）；
   - **3 个指标**：CTR（`rate`）、人均点击（`count`）、退出率（`rate` + guardrail，`lower_better`）；
-  - running / concluded 两个实验各有 **14 天**合成 rollup 历史，数值由确定性伪随机（mulberry32）生成，同一天重置可复现；曝光近似均分（带小幅日抖动），SRM 仍保持平衡。running 实验的 treatment CTR 约 10% vs 对照 8%、人均点击约 2.05 vs 1.7，主指标显著且护栏不恶化，打开报告即可看到 `rollout` 建议结论；
-  - 种子走与 Cron 相同的 `refreshReportSnapshot` 写入报告快照，种子时快照与实时报告一致；演示期间新增事件需手动刷新（`report.refresh`）或等待 03:17 UTC 重置。
+  - running / concluded 两个实验各有 **14 天**合成 rollup 历史，数值由确定性伪随机（mulberry32）生成，同一天重新 seed 可复现；曝光近似均分（带小幅日抖动），SRM 仍保持平衡。running 实验的 treatment CTR 约 10% vs 对照 8%、人均点击约 2.05 vs 1.7，主指标显著且护栏不恶化，打开报告即可看到 `rollout` 建议结论；
+  - 种子走与报告刷新相同的 `refreshReportSnapshot` 写入报告快照，seed 时快照与实时报告一致；演示期间新增事件需手动刷新（`report.refresh`）或重新部署（CI 会重新导入 seed）。
+- **注意**：CI 的 seed SQL 会先清空 `trafficlab` 的所有业务表再写入 demo 数据，因此这个 D1 是 demo 专用库；不要把它同时当作默认环境的生产库。
 
-### 部署 demo 实例
+### Cloudflare demo 部署（免费计划）
 
-命名环境**不继承**默认环境的 bindings（`[env.demo]` 已重新声明全部 D1 / KV / Queue / Assets，但 id 是占位符）；`triggers` 则是**可继承**的，只是 demo 显式覆盖了它（见下方 triggers 语义）。一次性创建资源：
+demo 与顶层共享同一套资源，**不创建** `trafficlab-demo` D1 / `event-ingest-demo` Queue。命名环境不继承 bindings，`[env.demo]` 已重新声明 D1 / KV / Queue / Assets（id 是占位符）；`triggers` 可继承，但 demo 用 `crons = []` 显式覆盖顶层三个 Cron——不要删掉该块，否则会继承全部默认 cron。
+
+**一次性 provisioning**（在仓库根目录执行）：
 
 ```bash
-pnpm --filter worker exec wrangler d1 create trafficlab-demo
-pnpm --filter worker exec wrangler kv namespace create SESSIONS
-pnpm --filter worker exec wrangler queues create event-ingest-demo
+# 1. 创建共享资源（已存在则跳过）
+pnpm --filter worker exec wrangler d1 create trafficlab                 # → database_id
+pnpm --filter worker exec wrangler kv namespace create SESSIONS        # → id
+pnpm --filter worker exec wrangler queues create event-ingest          # 免费计划支持
 ```
 
-把输出的 D1 `database_id` 与 KV `id` 填入 `packages/worker/wrangler.toml` 的 `[env.demo]` 段（D1 `database_name` 保持 `trafficlab-demo`）。随后手动完成迁移、构建与发布（`deploy.sh` 只服务默认环境，不会带 `--env demo`）：
+把输出的 D1 `database_id` 与 KV `id` **同时**回填到 `packages/worker/wrangler.toml` 的顶层 `[[d1_databases]]` / `[[kv_namespaces]]` 和 `[env.demo]` 的同名块（两处 `database_name` 都是 `trafficlab`，指向同一份资源）。Queue 名保持 `event-ingest`，demo 的 producer/consumer 直接复用顶层声明。
 
 ```bash
-# 迁移 demo D1（先于新代码）
-pnpm --filter worker exec wrangler d1 migrations apply DB --remote --env demo
-
-# 可选：要在 demo 保存 QJ / CaseLoop token 时，为 demo 环境单独设置密钥
+# 2. demo secrets
+openssl rand -hex 32                                                     # CREDENTIAL_KEY
 pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY --env demo
+pnpm --filter worker exec wrangler secret put DEMO_RESET_TOKEN --env demo  # 可选，仅手动 reset 用
 
-# 可选：开启 token 保护的手动重置（POST /v1/demo/reset）
-pnpm --filter worker exec wrangler secret put DEMO_RESET_TOKEN --env demo
-
-# 构建前端 → 发布 demo Worker 与静态资源
+# 3. 本地检查
+pnpm -r --workspace-concurrency=1 test
 pnpm --filter web build
-pnpm --filter worker exec wrangler deploy --env demo
+pnpm --filter worker exec wrangler deploy --env demo --dry-run          # 确认 bindings 与 bundle；dry-run 不验证 Cron 是否触发
 ```
 
-`demo` 环境没有独立 `deploy.sh`；请保持「迁移 → 构建 → 发布」顺序，不要只跑最后一条 `wrangler deploy --env demo`。
-- **triggers 语义**：`triggers` 在 Wrangler 中是**可继承**键——若 `[env.demo]` 完全不声明 `triggers`，demo 会沿用顶层 `[triggers]` 的全部三个 cron。当前 `[env.demo.triggers].crons` 只声明了 `"17 3 * * *"`（demo 重置），该块会**整体替换**顶层列表，所以 demo 实例目前**只跑**这一个定时任务，没有去重清理（`37 3 * * *`）、报告快照刷新（`13,43 * * * *`）与 QJ 轮次同步（`23,53 * * * *`）。需要这些任务时，必须在 `[env.demo.triggers].crons` 中**显式追加**对应表达式（不是删掉该块——删掉会继承全部三个默认 cron）；纯公开演示通常不需要（种子已写快照）。
-- **首次种子 / 手动重置**：新部署的 demo 库是空的，第一次演示数据由 03:17 UTC 的 Cron 写入；在此之前 `/setup` 仍会开放（首个访客可能注册成管理员）。不必等 Cron：配置 `DEMO_RESET_TOKEN` 后可在对外开放前立即播种（重复调用安全，每次都会清空并按种子重建 demo 租户）：
+GitHub 仓库 secrets：`CLOUDFLARE_API_TOKEN`（需要 Workers / D1 / KV / Queues 编辑权限）与 `CLOUDFLARE_ACCOUNT_ID`。可选 repo variable `DEMO_URL` 指定 smoke 地址；未设置时 CI 通过 Cloudflare API 拼出 `https://trafficlab-demo.<subdomain>.workers.dev`，因此 token 还需具备账号级读取权限（至少能读 workers.dev subdomain）。
 
-  ```bash
-  curl -X POST https://trafficlab-demo.example.com/v1/demo/reset \
-    -H "Authorization: Bearer $DEMO_RESET_TOKEN"
-  ```
+**发布**：推 `v*` tag（或在 Actions 里对已有 tag 重跑 workflow）：
 
-  未设置 `DEMO_RESET_TOKEN` 时该端点返回 `503 demo_reset_not_configured`，token 缺失 / 错误返回 `401 unauthorized`，非 demo 部署一律 `404`（端点完全惰性，不写入任何数据）。
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+CI 会先跑 preflight（复用 main 的绿色构建）→ 远程迁移（`--force`）→ 生成并导入 seed SQL → `wrangler deploy --env demo` → smoke。demo 没有独立 `deploy.sh`；也不要同时部署默认环境去消费同一个 `event-ingest`（Cloudflare 每个队列只允许一个 consumer 配置生效）。`deploy` job 已有 `concurrency: deploy-demo`，但仍建议一次只推一个 tag：后一个 tag 会排队，再对同一套 D1 执行迁移 / seed / 部署。
+
+**部署后 smoke / demo 登录**：
+
+- `GET /v1/health` 返回 `{"ok":true}`；
+- `GET /` 返回 SPA shell；
+- `GET /v1/demo/status` 返回 `{ "demo": true, ... }`；
+- 用 `demo-admin@trafficlab.dev` / `demo2026` 登录，检查 `/overview`、实验详情与报告页；可轻量调用 `event.ingest` 验证 Queue 管线（在免费额度内，失败不影响已 seed 的页面数据）。
+
+**免费计划限制**：
+
+- Workers Free 为 **10 ms CPU/请求**、100k 请求/天；demo 登录使用 PBKDF2-SHA256（1,000 次迭代）而非 Argon2，默认环境仍用 Argon2。
+- Queues 免费额度约 **10k ops/天**；事件管线按 best-effort 设计，超限或失败不影响页面读取 seed 数据。
+- demo **不跑 Cron**；`/v1/demo/status` 里的 `resetCron: "17 3 * * *"` 只是代码常量，不代表该部署启用了定时任务。
+- 若登录出现 `1102 exceeded CPU`：先确认部署的是 demo 且 `DEMO_MODE=true`，没有误部署默认环境。
+
+**手动重置（best-effort）**：配置 `DEMO_RESET_TOKEN` 后可在需要时立即重建 demo 数据（重复调用安全，会清空并重新 seed）：
+
+```bash
+curl -X POST https://trafficlab-demo.<subdomain>.workers.dev/v1/demo/reset \
+  -H "Authorization: Bearer $DEMO_RESET_TOKEN"
+```
+
+未设置 `DEMO_RESET_TOKEN` 时该端点返回 `503 demo_reset_not_configured`，token 缺失 / 错误返回 `401 unauthorized`，非 demo 部署一律 `404`（端点完全惰性，不写入任何数据）。免费计划上重置可能超时失败，失败时重新部署或稍后重试即可。
+
 - **状态探测**：`GET /v1/demo/status` 是公开端点，非 demo 部署返回 `{ "demo": false }`，demo 部署返回 `{ "demo": true, "resetCron": "17 3 * * *" }`（Web 落地页据此显示 demo 提示）。
-- **本地演练**：先应用本地迁移，再用测试用 scheduled 端点手动触发一次重置：
+- **本地演练**：应用本地迁移并导入同一份 seed SQL，再以 demo 模式启动（demo 不跑 Cron，无需 `--test-scheduled`）：
 
   ```bash
   pnpm --filter worker exec wrangler d1 migrations apply DB --local --env demo
-  pnpm --filter worker exec wrangler dev --env demo --test-scheduled
-  curl "http://localhost:8787/__scheduled?cron=17+3+*+*+*"
+  pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql
+  pnpm --filter worker exec wrangler d1 execute DB --local --env demo --file /tmp/demo-seed.sql --yes
+  pnpm --filter worker exec wrangler dev --env demo
   ```
 
 ## 接入指南
@@ -524,7 +555,7 @@ curl -sS https://trafficlab.example.com/v1/actions/assignment.assign \
 
 ### SDK（TypeScript）
 
-包位于 `packages/sdk`，包名 `@trafficlab/sdk`，`dependencies` 为空；构建后输出 ESM 与 `.d.ts`。包已为 npm 发布就绪（`private` 已移除、`publishConfig.access = "public"`、`files` 只声明 `dist` 与 `LICENSE`）；M8 起由 `v*` tag 触发的 CI `publish-npm` job 发布（`NPM_TOKEN` 存在时），也可以从 workspace 引用或直接使用 `dist/` 产物。SDK 默认走 `/v1`，连接 0.2.0 之前的旧服务时传 `apiPrefix: "/api"`。发布细节见 [packages/sdk/README.md](packages/sdk/README.md)。
+包位于 `packages/sdk`，包名 `@trafficlab/sdk`，`dependencies` 为空；构建后输出 ESM 与 `.d.ts`。包已为 npm 发布就绪（`private` 已移除、`publishConfig.access = "public"`、`files` 只声明 `dist` 与 `LICENSE`）；M9 起 npm 发布改为维护者手动执行（`pnpm --filter @trafficlab/sdk publish`），tag 不再触发发布，也可以从 workspace 引用或直接使用 `dist/` 产物。SDK 默认走 `/v1`，连接 0.2.0 之前的旧服务时传 `apiPrefix: "/api"`。发布细节见 [packages/sdk/README.md](packages/sdk/README.md)。
 
 ```bash
 pnpm --filter @trafficlab/sdk build   # 输出 packages/sdk/dist/
@@ -1245,7 +1276,7 @@ args = ["-y", "@trafficlab/mcp"]
 env = { TRAFFICLAB_BASE_URL = "https://trafficlab.example.com", TRAFFICLAB_API_TOKEN = "<your-token>", TRAFFICLAB_TIMEOUT_MS = "10000" }
 ```
 
-> `@trafficlab/mcp` 已为 npm 发布就绪（`private` 已移除、`publishConfig.access = "public"`、`files` 只声明 `dist` 与 `LICENSE`）。M8 起 `v*` tag 的 CI `publish-npm` job 会在 `NPM_TOKEN` 存在时自动发布，因此 `npx` 命令可直接使用已发布版本；本地联调先执行 `pnpm --filter @trafficlab/mcp build`，再把上面的 `npx -y @trafficlab/mcp` 换成 `node /path/to/TrafficLab/packages/mcp/dist/index.js`。
+> `@trafficlab/mcp` 已为 npm 发布就绪（`private` 已移除、`publishConfig.access = "public"`、`files` 只声明 `dist` 与 `LICENSE`）。M9 起 npm 发布改为维护者手动执行（`pnpm --filter @trafficlab/mcp publish`），tag 不再触发发布；已发布版本可直接用 `npx`，本地联调先执行 `pnpm --filter @trafficlab/mcp build`，再把上面的 `npx -y @trafficlab/mcp` 换成 `node /path/to/TrafficLab/packages/mcp/dist/index.js`。
 
 **托管 HTTP 端点（M6）**
 
@@ -1274,11 +1305,12 @@ curl -sS https://trafficlab.example.com/v1/mcp \
 ```bash
 pnpm -r --workspace-concurrency=1 test             # core + worker + server + web + sdk + mcp 全量测试（CI 同款）
 pnpm --filter web build                              # 前端产物
-pnpm --filter worker exec wrangler deploy --dry-run  # 检查 worker 打包与 bindings
-pnpm --filter worker exec wrangler deploy --dry-run --env demo  # 检查 [env.demo]（DEMO_MODE / event-ingest-demo）
+pnpm --filter worker exec wrangler deploy --dry-run  # 检查默认环境 worker 打包与 bindings
+pnpm --filter worker exec wrangler deploy --dry-run --env demo  # 检查 [env.demo]（DEMO_MODE / 共享 event-ingest / crons=[]）
+pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql  # 生成 CI 同款 demo seed SQL
 pnpm --filter @trafficlab/sdk build                  # SDK 产物（dist/）
 pnpm --filter @trafficlab/mcp build                  # MCP server 产物（dist/）
-node scripts/check-release-versions.mjs v1.0.0       # tag 与发布包版本校验
+node scripts/check-release-versions.mjs v1.0.0       # 手动发布 npm 前的 tag 与包版本校验
 ```
 
 ## 已知限制（M9）

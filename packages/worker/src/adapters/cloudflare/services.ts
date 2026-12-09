@@ -1,3 +1,4 @@
+import { createDemoPasswordHasher } from "@trafficlab/core/auth/demo-password";
 import type { CoreConfig } from "@trafficlab/core/config";
 import type { Services } from "@trafficlab/core/ports";
 import { hashPassword, verifyPassword } from "../../auth/crypto";
@@ -22,16 +23,20 @@ export function coreConfigFromEnv(env: Env): CoreConfig {
 
 /**
  * Build the core platform ports from the Worker bindings. The D1-backed
- * database, KV session store, Queue producer, and Argon2-WASM password hasher
- * all satisfy the core ports structurally.
+ * database, KV session store, Queue producer, and password hasher all satisfy
+ * the core ports structurally. Demo mode swaps the Argon2-WASM hasher for the
+ * cheap WebCrypto hasher; every other environment keeps Argon2.
  */
 export function buildServices(env: Env): Services {
+  const config = coreConfigFromEnv(env);
   return {
     db: createDb(env),
     sessions: env.SESSIONS,
     // `Queue.send` resolves to a send response; the port only awaits delivery.
     eventsQueue: env.EVENTS_QUEUE as unknown as Services["eventsQueue"],
-    passwords: { hash: hashPassword, verify: verifyPassword },
-    config: coreConfigFromEnv(env),
+    passwords: config.demoMode
+      ? createDemoPasswordHasher()
+      : { hash: hashPassword, verify: verifyPassword },
+    config,
   };
 }

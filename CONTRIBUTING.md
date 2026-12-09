@@ -82,7 +82,10 @@ pnpm --filter worker exec wrangler d1 migrations list trafficlab --local
   需要跨版本的两步发布。
 - 不要手改已发布的迁移文件；修正用新迁移。
 - 生产部署顺序固定为「远程迁移 → 构建 web → `wrangler deploy`」，统一走
-  `bash packages/worker/scripts/deploy.sh`，不要单独 `wrangler deploy`。
+  `bash packages/worker/scripts/deploy.sh`，不要单独 `wrangler deploy`。CI 的 tag 部署
+  只针对 demo：`wrangler d1 migrations apply DB --remote --env demo --force` →
+  导入 seed SQL → `wrangler deploy --env demo`；顶层配置与 demo 指向同一份 `trafficlab`
+  D1，CI 每次 seed 都会清空业务表，因此不要同时把该库当默认环境生产库。
 - Node + SQLite server 启动时自动建库并应用 `packages/core/drizzle` 中尚未执行的迁移
   （`DATABASE_PATH` + `MIGRATIONS_DIR`）；同一份迁移既服务 D1 也服务 SQLite，新增迁移
   必须同时保持两种宿主可用。升级前先备份，单实例不要共享 `/data`。
@@ -133,20 +136,15 @@ chore(release): prepare v0.2.0 with npm publish workflow
 
 ## 发布
 
-发布以 tag 为唯一契约：当前发布为 `v1.0.0`（历史版本 `v0.2.0`）。tag 去掉 `v` 后必须等于
-`@trafficlab/sdk` 与 `@trafficlab/mcp` 的 `package.json.version`；私有包
-（root / `worker` / `web` / `@trafficlab/core` / `@trafficlab/server`）版本只作记录，
-不参与 npm 发布，其中 core / server 保持 `0.0.0`。
+发布分为两条独立路径：tag `v*` 只触发 Cloudflare demo 部署；npm 包由维护者手动发布。
+当前发布为 `v1.0.0`（历史版本 `v0.2.0`），私有包（root / `worker` / `web` /
+`@trafficlab/core` / `@trafficlab/server`）版本只作记录，其中 core / server 保持 `0.0.0`。
+tag 与 npm 版本不再强制绑定，`check-release-versions.mjs` 保留为手动发布前的校验工具。
 
 ```bash
-# 1. 更新版本与 CHANGELOG
-#    root / worker / web / sdk / mcp 的 version 均为 1.0.0
-#    CHANGELOG 增加对应版本小节
+# 1. 按需更新版本与 CHANGELOG（root / worker / web / sdk / mcp 当前为 1.0.0）
 
-# 2. 校验 tag 与发布包版本
-node scripts/check-release-versions.mjs v1.0.0
-
-# 3. 本地验证
+# 2. 本地验证
 pnpm -r --workspace-concurrency=1 test
 pnpm check:core-boundary
 pnpm --filter @trafficlab/core exec tsc --noEmit
@@ -155,47 +153,74 @@ pnpm --filter @trafficlab/sdk build
 pnpm --filter @trafficlab/mcp build
 pnpm --filter web build
 
-# 4. 提交后打 tag 并推送
+# 3. 手动发布 npm（按需；推 tag 不会发布 npm）
+node scripts/check-release-versions.mjs v1.0.0
+pnpm --filter @trafficlab/sdk publish
+pnpm --filter @trafficlab/mcp publish
+
+# 4. 提交后打 tag 并推送；tag 只部署 Cloudflare demo
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-tag push 触发 `.github/workflows/ci.yml`：
+tag push 触发 `.github/workflows/ci.yml`（QJ 同构）：
 
-1. `test` 与 `build-web` 必须通过；
-2. `publish-npm` 校验版本、构建 SDK / MCP，并在配置了 `NPM_TOKEN` 时发布；
-   - secrets 缺失时打印 `::notice::` 并以 0 退出，不会让 CI 变红；
-   - 该版本已存在于 npm 时跳过，重复推送 tag 是安全的；
-3. `deploy` 在配置了 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` 时执行
-   `deploy.sh`（远程迁移 → 构建 web → 发布 Worker）；缺失时同样打印提示并跳过。
+1. `preflight` 仅 tag 运行：查找同 commit 的 main run——绿色则 `mode=reuse` 复用其
+   `web-dist` artifact；红 / 失败则拒绝部署；找不到或已取消 / 跳过则 `mode=local`，
+   由 tag run 自己跑测试与构建。轮询窗口约 11 分钟，超时失败，不降级。
+2. `test` / `build-web`：普通 push / PR 正常执行；tag 且 `mode=reuse` 跳过；tag 且
+   `mode=local` 正常执行，并上传本 run 的 `web-dist`。
+3. `deploy` 仅 `v*` tag 运行：配置 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`
+   时对 `[env.demo]` 执行 `wrangler d1 migrations apply DB --remote --env demo --force`
+   → `demo:seed-sql` 生成并导入 seed SQL → `wrangler deploy --env demo` → smoke
+   （health / SPA / demo status / demo 登录）；secrets 缺失时打印提示并跳过。job 使用
+   `concurrency: deploy-demo`（不取消），避免两个 tag 并发迁移 / seed / 部署。
+4. `docker` 只在非 tag 的 push / PR 运行；tag 不构建镜像、不推 registry。
+
+`publish-npm` job 已移除：npm 发布是手动步骤，失败不会影响 demo 部署，反之亦然。
 
 发布后：
 
 - 在 GitHub Releases 粘贴 CHANGELOG 对应小节；
-- 确认 `npm view @trafficlab/sdk version` / `npm view @trafficlab/mcp version` 与 tag 一致；
-- 需要时按 [README 的「D1 备份」](README.md#d1-备份) 在变更前后各导出一份数据库。
+- 仅当本次手动发布了 npm 时，确认 `npm view @trafficlab/sdk version` /
+  `npm view @trafficlab/mcp version` 与包版本一致；
+- 需要时按 [README 的「D1 备份」](README.md#d1-备份) 在变更前后各导出一份数据库；
+- demo 数据由 CI 每次部署重新 seed，不需要等待 Cron。
+
+**免费计划限制**（demo 部署）：
+
+- Workers Free 为 **10 ms CPU/请求**、100k 请求/天；demo 登录使用 PBKDF2-SHA256
+  （1,000 次迭代）而不是 Argon2，默认环境仍用 Argon2。
+- Queues 免费额度约 **10k ops/天**；事件管线是 best-effort，超限 / 失败不影响已 seed
+  的页面数据。
+- demo 的 `[env.demo.triggers]` 为 `crons = []`，不跑任何 Cron；不要依赖每日重置，
+  手动 `POST /v1/demo/reset` 也可能因 CPU 超限失败，CI seed 才是权威数据来源。
 
 ## demo reset
 
-demo 模式是可选能力，只有 `DEMO_MODE === "true"`（`[env.demo.vars]`）时生效。日常
-重置由 `[env.demo.triggers]` 的 `17 3 * * *`（每天 03:17 UTC）执行；新实例或本地演练
-可用 token 保护的手动端点立即播种：
+demo 模式是可选能力，只有 `DEMO_MODE === "true"`（`[env.demo.vars]`）时生效。demo
+**不跑每日 Cron**（`[env.demo.triggers]` 为 `crons = []`）：每次部署由 CI 生成并导入
+seed SQL，保证免费计划下不依赖 Worker CPU 完成 seed；手动重置只是 best-effort：
 
 ```bash
-# 本地演练
+# 本地生成与部署同款的 seed SQL（会清空 trafficlab 的业务表再写入）
+pnpm --filter @trafficlab/server demo:seed-sql -- --out /tmp/demo-seed.sql
 pnpm --filter worker exec wrangler d1 migrations apply DB --local --env demo
-pnpm --filter worker exec wrangler dev --env demo --test-scheduled
-curl "http://localhost:8787/__scheduled?cron=17+3+*+*+*"
+pnpm --filter worker exec wrangler d1 execute DB --local --env demo \
+  --file /tmp/demo-seed.sql --yes
 
 # 配置 DEMO_RESET_TOKEN 后（本地 .dev.vars.demo 或生产 secret）
 curl -X POST http://localhost:8787/v1/demo/reset \
   -H "Authorization: Bearer $DEMO_RESET_TOKEN"
 ```
 
-- `GET /v1/demo/status` 公开，非 demo 部署返回 `{ "demo": false }`。
+- `GET /v1/demo/status` 公开，非 demo 部署返回 `{ "demo": false }`；demo 部署的
+  `resetCron` 只是代码常量，不代表实际启用了 Cron。
 - `POST /v1/demo/reset` 仅在 demo 模式可用；未配置 token 返回
   `503 demo_reset_not_configured`，token 错误返回 `401 unauthorized`，非 demo 返回 `404`。
-- 重复调用是安全的：先清空 demo 租户范围的数据，再按确定性种子重建；其他租户不受影响。
+  免费计划上重置可能因 10 ms CPU 超限失败，失败时重新部署即可。
+- 重复调用是安全的：先清空 demo 范围的数据，再按确定性种子重建；`trafficlab` D1 是
+  demo 专用库，CI seed 会清空全部业务表，不要同时当作默认环境生产库。
 - demo 账号是公开凭据（`demo-admin@trafficlab.dev` / `demo-experimenter@trafficlab.dev`，
   密码 `demo2026`），不要复用到真实租户；破坏性操作由 `DEMO_GUARDED_ACTIONS` 拦截。
 

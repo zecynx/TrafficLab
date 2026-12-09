@@ -46,10 +46,13 @@ not_found_handling = "single-page-application"
 # Demo instance (public showcase). Deploy with `wrangler deploy --env demo`
 # (local: `wrangler dev --env demo`). Named environments do NOT inherit
 # bindings, so everything is redeclared here with placeholder ids to replace
-# when provisioning. `triggers` IS inheritable, but the demo block below
-# overrides it on purpose (see its comment). DEMO_MODE lives only in this
-# environment: a default self-hosted deploy has no demo guard, no seeded
-# accounts, and no daily reseed.
+# when provisioning. The demo shares the default `trafficlab` D1 database, the
+# `SESSIONS` KV namespace, and the `event-ingest` queue, so no demo-only
+# resources are created. `triggers` IS inheritable, but the demo block below
+# overrides it on purpose: the demo is reseeded by CI on every deploy rather
+# than by a daily Cron (see its comment). DEMO_MODE lives only in this
+# environment: a default self-hosted deploy has no demo guard and no seeded
+# accounts.
 # ---------------------------------------------------------------------------
 [env.demo]
 name = "trafficlab-demo"
@@ -59,7 +62,7 @@ DEMO_MODE = "true"
 
 [[env.demo.d1_databases]]
 binding = "DB"
-database_name = "trafficlab-demo"
+database_name = "trafficlab"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "../core/drizzle"
 
@@ -69,20 +72,20 @@ id = "00000000000000000000000000000000"
 
 [[env.demo.queues.producers]]
 binding = "EVENTS_QUEUE"
-queue = "event-ingest-demo"
+queue = "event-ingest"
 
 [[env.demo.queues.consumers]]
-queue = "event-ingest-demo"
+queue = "event-ingest"
 max_batch_size = 10
 max_retries = 3
 
-# Daily demo reseed at 03:17 UTC, same cadence as QueryJudge's demo instance.
+# The free demo is reseeded by CI on every deploy; a daily Cron on Workers Free
+# can time out mid-seed and leave the demo empty, so no Cron is scheduled.
 # `triggers` is inheritable: if this block were omitted, the demo env would
 # inherit all three top-level schedules. Declaring it replaces the top-level
-# cron list wholesale, so the demo runs only the reseed below. Add any extra
-# cron explicitly here — see src/cron/demo-reset.ts.
+# cron list wholesale, so the demo runs no Cron at all.
 [env.demo.triggers]
-crons = ["17 3 * * *"]
+crons = []
 
 [env.demo.assets]
 binding = "ASSETS"

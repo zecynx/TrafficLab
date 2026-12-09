@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "esbuild src/index.ts --bundle --format=esm --platform=node --target=node22 --outfile=dist/server.mjs --external:better-sqlite3 --external:argon2-wasm-edge",
+    "demo:seed-sql": "tsx scripts/demo-seed-sql.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
