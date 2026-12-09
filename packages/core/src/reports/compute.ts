@@ -15,7 +15,6 @@ import {
   type MetricDirection,
   type QjRoundStatus,
 } from "../db/schema";
-import { poissonRateTest, welchTTest, zTestTwoProps } from "../stats/tests";
 import { uplift } from "../stats/uplift";
 import {
   computeSrm,
@@ -26,6 +25,11 @@ import {
   type SrmVariant,
 } from "./analyze";
 import { loadVariantSums, metricValue } from "./data";
+import {
+  compareMetric,
+  EMPTY_METRIC_SAMPLE,
+  type MetricSample,
+} from "./metrics";
 
 /**
  * The single authoritative report computation for an experiment. Both the
@@ -157,119 +161,6 @@ interface LoadedMetric {
   isPrimary: boolean;
   denominatorEvent: string | null;
   createdAt: Date;
-}
-
-interface MetricAccumulator {
-  numerator: number;
-  denominator: number;
-  /** Sum of squared values; only populated for `mean` metrics. */
-  sumSquares: number;
-  /** Pre-M4 rows for this arm (see `VariantMetricSum.legacyRows`). */
-  legacyRows: number;
-  value: number | null;
-}
-
-const EMPTY_ACCUMULATOR: MetricAccumulator = {
-  numerator: 0,
-  denominator: 0,
-  sumSquares: 0,
-  legacyRows: 0,
-  value: null,
-};
-
-/**
- * Unbiased sample variance of a mean metric from the additive accumulators:
- * `s² = (Σx² - n·mean²) / (n - 1)`.
- *
- * Dividing by `n - 1` (Bessel's correction) is required for Welch's t: the
- * population second moment `Σx²/n - mean²` underestimates the sample variance
- * by a factor of `(n - 1)/n`, which deflates p-values for small arms.
- *
- * Floating-point cancellation can make a constant series' variance a tiny
- * negative number; it is clamped to 0 so it is treated as untestable instead
- * of yielding an imaginary standard deviation. A missing/legacy
- * `sum_squares` (0 while the mean is non-zero) also clamps to 0 → untestable,
- * never a fabricated variance. Fewer than two value rows cannot estimate a
- * sample variance at all, so they also report 0.
- */
-function meanVariance(sample: MetricAccumulator): number {
-  if (sample.value === null || sample.denominator < 2) return 0;
-  const n = sample.denominator;
-  const sumSquaredDeviations = sample.sumSquares - n * sample.value * sample.value;
-  return Math.max(0, sumSquaredDeviations / (n - 1));
-}
-
-/**
- * Two-sided p-value against the control arm. rate/count are proportions and
- * use the pooled z test; mean metrics use Welch's t on the per-variant
- * variance reconstructed from `sum_squares`.
- *
- * Mean metrics are untestable (null) when either arm has fewer than two value
- * rows, a non-positive variance, or any pre-M4 `sum_squares` row. Mixed
- * legacy/new rows must not be summed: the legacy rows contribute 0 to Σx², so
- * treating the total as a real variance would understate it and fabricate
- * significance. This mirrors the degenerate-input semantics used elsewhere in
- * the report layer instead of inventing a statistic.
- */
-function significanceFor(
-  aggregation: MetricAggregation,
-  control: MetricAccumulator,
-  variant: MetricAccumulator,
-): number | null {
-  if (control.value === null || variant.value === null) return null;
-  if (!(control.denominator > 0) || !(variant.denominator > 0)) return null;
-
-  if (aggregation === "mean") {
-    if (control.denominator < 2 || variant.denominator < 2) return null;
-    if (control.legacyRows > 0 || variant.legacyRows > 0) return null;
-    const controlVariance = meanVariance(control);
-    const variantVariance = meanVariance(variant);
-    if (!(controlVariance > 0) || !(variantVariance > 0)) return null;
-
-    const result = welchTTest(
-      variant.value,
-      Math.sqrt(variantVariance),
-      variant.denominator,
-      control.value,
-      Math.sqrt(controlVariance),
-      control.denominator,
-    );
-    return Number.isFinite(result.p) ? result.p : null;
-  }
-
-  if (aggregation === "count") {
-    // Count metrics are rates (count / exposure) and routinely exceed 1, so the
-    // proportion z test is invalid; compare them as Poisson rates instead.
-    const result = poissonRateTest(
-      control.value,
-      control.denominator,
-      variant.value,
-      variant.denominator,
-    );
-    return Number.isFinite(result.p) ? result.p : null;
-  }
-
-  // `rate` is a proportion. A value outside [0, 1] means the rollup is not a
-  // proportion at all (or the exposure denominator is wrong), and a pooled SE
-  // of zero (only possible at 0% or 100%) cannot support a z statistic: both
-  // are untestable rather than p = 1.
-  if (control.value > 1 || variant.value > 1) return null;
-  if (control.value < 0 || variant.value < 0) return null;
-  const pooled =
-    (control.value * control.denominator + variant.value * variant.denominator) /
-    (control.denominator + variant.denominator);
-  const standardError = Math.sqrt(
-    pooled * (1 - pooled) * (1 / control.denominator + 1 / variant.denominator),
-  );
-  if (!(standardError > 0) || !Number.isFinite(standardError)) return null;
-
-  const result = zTestTwoProps(
-    control.value,
-    control.denominator,
-    variant.value,
-    variant.denominator,
-  );
-  return Number.isFinite(result.p) ? result.p : null;
 }
 
 function isSignificant(p: number | null): boolean {
@@ -507,9 +398,9 @@ export async function computeReport(
   }));
 
   // variantKey → metricId → accumulated numerator/denominator/value.
-  const valuesByVariant = new Map<string, Map<string, MetricAccumulator>>();
+  const valuesByVariant = new Map<string, Map<string, MetricSample>>();
   for (const variant of variantRows) {
-    const byMetric = new Map<string, MetricAccumulator>();
+    const byMetric = new Map<string, MetricSample>();
     for (const metric of metrics) {
       const sum = sums.get(variant.key)?.get(metric.metricId) ?? {
         numerator: 0,
@@ -530,15 +421,15 @@ export async function computeReport(
 
   const controlVariant = variantRows.find((variant) => variant.isControl);
   const controlValues = controlVariant
-    ? valuesByVariant.get(controlVariant.key) ?? new Map<string, MetricAccumulator>()
-    : new Map<string, MetricAccumulator>();
+    ? valuesByVariant.get(controlVariant.key) ?? new Map<string, MetricSample>()
+    : new Map<string, MetricSample>();
 
   const reportVariants: ReportVariant[] = variantRows.map((variant) => ({
     key: variant.key,
     name: variant.name,
     is_control: variant.isControl,
     metrics: metrics.map((metric) => {
-      const own = valuesByVariant.get(variant.key)?.get(metric.metricId) ?? EMPTY_ACCUMULATOR;
+      const own = valuesByVariant.get(variant.key)?.get(metric.metricId) ?? EMPTY_METRIC_SAMPLE;
 
       // The control arm is the baseline: no self-comparison.
       if (variant.isControl) {
@@ -559,9 +450,9 @@ export async function computeReport(
         };
       }
 
-      const control = controlValues.get(metric.metricId) ?? EMPTY_ACCUMULATOR;
+      const control = controlValues.get(metric.metricId) ?? EMPTY_METRIC_SAMPLE;
       const delta = uplift(own.value, control.value);
-      const p = significanceFor(metric.aggregation, control, own);
+      const p = compareMetric(metric.aggregation, control, own).pValue;
 
       return {
         metric_id: metric.metricId,
@@ -584,12 +475,12 @@ export async function computeReport(
   const guardrails: ReportGuardrail[] = [];
   for (const metric of metrics) {
     if (!metric.isGuardrail) continue;
-    const control = controlValues.get(metric.metricId) ?? EMPTY_ACCUMULATOR;
+    const control = controlValues.get(metric.metricId) ?? EMPTY_METRIC_SAMPLE;
 
     for (const variant of variantRows) {
       if (variant.isControl) continue;
-      const own = valuesByVariant.get(variant.key)?.get(metric.metricId) ?? EMPTY_ACCUMULATOR;
-      const p = significanceFor(metric.aggregation, control, own);
+      const own = valuesByVariant.get(variant.key)?.get(metric.metricId) ?? EMPTY_METRIC_SAMPLE;
+      const p = compareMetric(metric.aggregation, control, own).pValue;
 
       guardrails.push({
         metric_id: metric.metricId,
@@ -671,9 +562,9 @@ export async function computeReport(
         .map((variant) => {
           const own =
             valuesByVariant.get(variant.key)?.get(primaryMetric.metricId) ??
-            EMPTY_ACCUMULATOR;
-          const control = controlPrimary ?? EMPTY_ACCUMULATOR;
-          const p = significanceFor(primaryMetric.aggregation, control, own);
+            EMPTY_METRIC_SAMPLE;
+          const control = controlPrimary ?? EMPTY_METRIC_SAMPLE;
+          const p = compareMetric(primaryMetric.aggregation, control, own).pValue;
           return {
             key: variant.key,
             value: own.value,
