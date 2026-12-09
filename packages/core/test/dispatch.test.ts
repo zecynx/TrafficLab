@@ -39,12 +39,12 @@ const config: CoreConfig = {
   secureCookies: true,
 };
 
-function actor(tenantId: string): Actor {
+function actor(tenantId: string, role: Actor["role"] = "tenant_admin"): Actor {
   return {
     type: "user",
     userId: null,
     tenantId,
-    role: "tenant_admin",
+    role,
     authMethod: "session",
   };
 }
@@ -96,6 +96,25 @@ describe("dispatchAction (port-based ActionContext)", () => {
       expect(JSON.parse(audit!.detail!)).toEqual({
         input: { name: "search", description: "x" },
       });
+    } finally {
+      close();
+    }
+  });
+
+  it("rejects an action the actor's role does not permit with 403", async () => {
+    const { db, close } = openTestDb();
+    try {
+      const tenantId = await seedTenant(db);
+      const base = { db, sessions, eventsQueue, passwords, config };
+
+      await expect(
+        dispatchAction(base, actor(tenantId, "viewer"), "layer.create", {
+          name: "search",
+        }),
+      ).rejects.toMatchObject({ status: 403, code: "forbidden" });
+
+      expect(await db.select().from(layers)).toEqual([]);
+      expect(await db.select().from(auditLogs)).toEqual([]);
     } finally {
       close();
     }

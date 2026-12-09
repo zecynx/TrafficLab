@@ -64,7 +64,24 @@ describe("createApp API mounts", () => {
     const api = await app.request(`${BASE}/api/setup/status`);
     expect(v1.status).toBe(200);
     expect(api.status).toBe(200);
-    expect(await v1.json()).toEqual(await api.json());
+    // A freshly migrated database has no setup_state row, so both mounts must
+    // report the same exact payload, not merely equal-to-each-other JSON.
+    expect(await v1.json()).toEqual({ needsSetup: true });
+    expect(await api.json()).toEqual({ needsSetup: true });
+  });
+
+  it("resolves the service factory exactly once per request", async () => {
+    let calls = 0;
+    const countingApp = createApp(() => {
+      calls += 1;
+      return services;
+    });
+
+    await countingApp.request(`${BASE}/api/health`);
+    expect(calls).toBe(1);
+
+    await countingApp.request(`${BASE}/v1/health`);
+    expect(calls).toBe(2);
   });
 
   it("rejects an unauthenticated action call with 401", async () => {
