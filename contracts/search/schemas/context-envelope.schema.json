@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Search experiment request context envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "request_id", "unit_id", "unit_type", "ts"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unit_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unit_type": {
+      "enum": ["user", "session", "query", "request"]
+    },
+    "query": {
+      "type": "string"
+    },
+    "query_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "query_set_id": {
+      "type": "string"
+    },
+    "category_id": {
+      "type": "string"
+    },
+    "intent_types": {
+      "type": "array",
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "intent_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "frequency_bucket": {
+      "enum": ["head", "torso", "tail", "unknown"]
+    },
+    "branded": {
+      "type": "boolean"
+    },
+    "device": {
+      "enum": ["desktop", "mobile", "tablet", "unknown"]
+    },
+    "market": {
+      "type": "string"
+    },
+    "locale": {
+      "type": "string"
+    },
+    "app_version": {
+      "type": "string"
+    },
+    "experiment_id": {
+      "type": "string"
+    },
+    "layer_id": {
+      "type": "string"
+    },
+    "variant_key": {
+      "type": "string"
+    },
+    "config_version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "eligible": {
+      "type": "boolean"
+    },
+    "assigned": {
+      "type": "boolean"
+    },
+    "triggered": {
+      "type": "boolean"
+    },
+    "exposed": {
+      "type": "boolean"
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}
