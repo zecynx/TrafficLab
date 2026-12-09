@@ -1,12 +1,12 @@
-import { generateToken as sharedGenerateToken, hashToken } from "../security/tokens";
 import { argon2id, argon2Verify, setWASMModules } from "argon2-wasm-edge";
 // @ts-expect-error -- Workers compiles .wasm imports into WebAssembly.Module values.
 import argon2WASM from "argon2-wasm-edge/wasm/argon2.wasm";
 // @ts-expect-error -- Workers compiles .wasm imports into WebAssembly.Module values.
 import blake2bWASM from "argon2-wasm-edge/wasm/blake2b.wasm";
 
-/** Prefix carried by every plaintext API token. */
-export const API_TOKEN_PREFIX = "tl_";
+// Token helpers are pure WebCrypto and live in @trafficlab/core. Password
+// hashing stays here because it depends on the Workers WASM bindings.
+export { API_TOKEN_PREFIX, generateToken, hashApiToken } from "@trafficlab/core/auth/tokens";
 
 const ARGON2_PARAMS = {
   iterations: 3,
@@ -49,9 +49,3 @@ export async function verifyPassword(hash: string, password: string): Promise<bo
     return false;
   }
 }
-
-/** Generate a 32-byte random token as 64 lowercase hex characters. */
-export const generateToken = sharedGenerateToken;
-
-/** Hash an API token with SHA-256, returning 64 lowercase hex characters. */
-export const hashApiToken = hashToken;

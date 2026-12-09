@@ -8,13 +8,29 @@
     "./db/schema": "./src/db/schema.ts",
     "./db/database": "./src/db/database.ts",
     "./config": "./src/config.ts",
-    "./ports": "./src/ports.ts"
+    "./ports": "./src/ports.ts",
+    "./security": "./src/security/index.ts",
+    "./security/credentials": "./src/security/credentials.ts",
+    "./security/errors": "./src/security/errors.ts",
+    "./bucketing": "./src/bucketing/index.ts",
+    "./bucketing/hash": "./src/bucketing/hash.ts",
+    "./bucketing/resolve": "./src/bucketing/resolve.ts",
+    "./bucketing/allocate": "./src/bucketing/allocate.ts",
+    "./stats": "./src/stats/index.ts",
+    "./stats/special": "./src/stats/special.ts",
+    "./stats/tests": "./src/stats/tests.ts",
+    "./stats/uplift": "./src/stats/uplift.ts",
+    "./errors": "./src/errors.ts",
+    "./validation": "./src/validation.ts",
+    "./auth": "./src/auth/index.ts",
+    "./auth/tokens": "./src/auth/tokens.ts"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@hono/zod-validator": "^0.9.1",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.0",
     "zod": "^4.6.7"
