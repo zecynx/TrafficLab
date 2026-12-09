@@ -30,7 +30,7 @@ Node + SQLite server 拆开，交付首个可同时部署到 Cloudflare 与自�
   `packages/core/src`，禁止 `@cloudflare/*`、`cloudflare:workers`、`drizzle-orm/d1`、
   `db.batch(`、`.run(sql` 与 `.all(sql`；以 `file:line` 报错并 exit 1。
 - **根脚本**：新增 `pnpm check:core-boundary` 与 `pnpm test:core-boundary`。
-- **CI 类型检查**：test job 增加 core 边界脚本、门禁测试、core 与 server 的 `tsc --noEmit`。
+- **CI 类型检查**：test job 增加 core 边界脚本、门禁测试与 server 的 `tsc --noEmit`（core 的 `tsc --noEmit` 自 M8 起已存在）。
 
 ### Changed
 

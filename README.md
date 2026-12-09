@@ -1263,7 +1263,7 @@ curl -sS https://trafficlab.example.com/v1/mcp \
 ## 开发与验证
 
 ```bash
-pnpm -r --workspace-concurrency=1 test             # worker + web + sdk + mcp 全量测试（CI 同款）
+pnpm -r --workspace-concurrency=1 test             # core + worker + server + web + sdk + mcp 全量测试（CI 同款）
 pnpm --filter web build                              # 前端产物
 pnpm --filter worker exec wrangler deploy --dry-run  # 检查 worker 打包与 bindings
 pnpm --filter worker exec wrangler deploy --dry-run --env demo  # 检查 [env.demo]（DEMO_MODE / event-ingest-demo）

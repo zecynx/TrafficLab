@@ -152,7 +152,7 @@ describe("POST /api/mcp", () => {
       id: 1,
       result: {
         capabilities: { tools: {} },
-        serverInfo: { name: "trafficlab", version: "0.2.0" },
+        serverInfo: { name: "trafficlab", version: "1.0.0" },
       },
     });
     expect(body.result?.instructions).toContain(
