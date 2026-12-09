@@ -17,6 +17,8 @@
     "./bucketing/resolve": "./src/bucketing/resolve.ts",
     "./bucketing/allocate": "./src/bucketing/allocate.ts",
     "./bucketing/vectors": "./src/bucketing/vectors.ts",
+    "./query/identity": "./src/query/identity.ts",
+    "./dimensions": "./src/dimensions/index.ts",
     "./stats": "./src/stats/index.ts",
     "./stats/special": "./src/stats/special.ts",
     "./stats/tests": "./src/stats/tests.ts",
