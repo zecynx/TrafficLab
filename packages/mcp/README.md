@@ -173,7 +173,7 @@ The endpoint implements the JSON-RPC 2.0 subset MCP clients need. Responses are 
 
 | Method | Behaviour |
 | --- | --- |
-| `initialize` | Returns `serverInfo` (`trafficlab` / `0.2.0`), `capabilities.tools`, and the shared instructions. |
+| `initialize` | Returns `serverInfo` (`trafficlab` / `1.0.0`), `capabilities.tools`, and the shared instructions. |
 | `notifications/initialized` | `202 Accepted` with an empty body. |
 | `tools/list` | Returns the generated tools, minus session-only actions. |
 | `tools/call` | Dispatches the action; failures return `isError: true` results instead of protocol errors. |

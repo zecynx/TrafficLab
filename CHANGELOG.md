@@ -8,6 +8,44 @@ TrafficLab 的所有重要变更记录在此文件。
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-09
+
+M9「平台解耦与 Node 自部署」：把平台中立的核心、Cloudflare Worker 适配器与
+Node + SQLite server 拆开，交付首个可同时部署到 Cloudflare 与自有服务器的 1.0 版本。
+
+### Added
+
+- **核心抽取**：`@trafficlab/core` 承载平台中立的领域动作、路由契约、schema、分桶规范、
+  统计报告、导出与 MCP 动作目录；宿主能力通过 `Services` 端口注入：`Database`、
+  `SessionStore`、`PasswordHasher` 与 `JobQueue`。
+- **Worker 适配器**：`packages/worker` 保留 D1 / KV / Queue / Cron / Workers Assets 绑定，
+  只负责把 Cloudflare 资源适配到 core 端口与部署配置。
+- **Node + SQLite server**：新增私有包 `@trafficlab/server`，以单进程 Node 22 + SQLite
+  运行同一套动作、鉴权、事件管线（进程内队列）、Cron 与 Web 静态资源；启动时自动建库
+  并应用 `packages/core/drizzle` 迁移。
+- **Docker 自部署**：多阶段 Dockerfile 产出非 root 运行、SQLite 落在 `/data` 的单容器镜像，
+  内含 server bundle、生产依赖、迁移与 Web 构建产物；CI 增加 docker 构建 / 健康检查 /
+  重启持久化 smoke job。
+- **Core 边界门禁**：新增 `scripts/check-core-boundary.mjs` 及 fixture 测试，递归扫描
+  `packages/core/src`，禁止 `@cloudflare/*`、`cloudflare:workers`、`drizzle-orm/d1`、
+  `db.batch(`、`.run(sql` 与 `.all(sql`；以 `file:line` 报错并 exit 1。
+- **根脚本**：新增 `pnpm check:core-boundary` 与 `pnpm test:core-boundary`。
+- **CI 类型检查**：test job 增加 core 边界脚本、门禁测试、core 与 server 的 `tsc --noEmit`。
+
+### Changed
+
+- **版本**：root、`worker`、`web`、`@trafficlab/sdk`、`@trafficlab/mcp` 统一升到 `1.0.0`；
+  `@trafficlab/core` 与 `@trafficlab/server` 保持私有 `0.0.0`。MCP `serverInfo.version`
+  同步为 `1.0.0`，与实际发布包一致。
+- **文档**：README 增加 M9 进度、Node 自部署、Docker、单实例 SQLite、迁移与边界规则；
+  CONTRIBUTING 增加 core/server 测试命令、Docker 与边界约定。
+
+### Not included
+
+- **R11 未交付范围**：Postgres 适配、`@trafficlab/api-client`、独立 CLI 与租户导入
+  （tenant import）不在本次 1.0 交付内；Node 部署使用单实例 SQLite，Cloudflare Worker
+  部署继续保留，两者共用 `@trafficlab/core`。
+
 ## [0.2.0] - 2026-12-08
 
 M8「QJ 账号 / 数据 / API / 发布对齐」：把 QueryJudge 已验证的账号治理、数据出口、
@@ -107,6 +145,7 @@ M1–M7 的首个可自部署版本：确定性分桶、A/B 实验、事件与�
 - 关闭 `experiment.update` 的 update↔update 配置版本竞态。
 - 补齐事件入队 128 KiB 守卫、`link.qjFail` 逃生口与 QJ 配置原子写入。
 
-[Unreleased]: https://github.com/zecynx/TrafficLab/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/zecynx/TrafficLab/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/zecynx/TrafficLab/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/zecynx/TrafficLab/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zecynx/TrafficLab/releases/tag/v0.1.0

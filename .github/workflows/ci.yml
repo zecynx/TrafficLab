@@ -18,10 +18,15 @@ jobs:
       - run: pnpm test:contracts
       - name: Check bucketing vectors are in sync
         run: node scripts/sync-bucketing-vectors.mjs && git diff --exit-code packages/core/src/bucketing/vectors.ts
+      - name: Check core boundary
+        run: node scripts/check-core-boundary.mjs
+      - name: Test core boundary gate
+        run: node --test scripts/check-core-boundary.test.mjs
       - name: Test core under Node
         run: pnpm --filter @trafficlab/core test
       - run: pnpm -r --workspace-concurrency=1 test
       - run: pnpm --filter @trafficlab/core exec tsc --noEmit
+      - run: pnpm --filter @trafficlab/server exec tsc --noEmit
       - run: pnpm --filter worker exec tsc --noEmit
       - run: pnpm --filter @trafficlab/sdk exec tsc --noEmit
       - run: pnpm --filter @trafficlab/mcp exec tsc --noEmit

@@ -1,6 +1,6 @@
 {
   "name": "trafficlab",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.30.3",
@@ -10,6 +10,8 @@
   "scripts": {
     "test": "pnpm -r --workspace-concurrency=1 test",
     "test:contracts": "node --test contracts/search/*.test.mjs",
+    "check:core-boundary": "node scripts/check-core-boundary.mjs",
+    "test:core-boundary": "node --test scripts/check-core-boundary.test.mjs",
     "dev": "pnpm --filter worker dev",
     "deploy": "bash packages/worker/scripts/deploy.sh",
     "build:web": "pnpm --filter web build"
