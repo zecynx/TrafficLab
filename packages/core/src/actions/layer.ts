@@ -5,7 +5,6 @@ import { experiments, layers, type ExperimentStatus } from "../db/schema";
 import {
   ActionError,
   defineAction,
-  rawActionDb,
   type ActionContext,
   type Permission,
 } from "./types";
@@ -224,7 +223,7 @@ export const deleteLayer = defineAction({
     // are deleted only via an explicit `experiment.delete`, never by a hidden
     // cascade. Doing the guard in the same statement closes the check-then-
     // delete race with a concurrent `experiment.create`.
-    const result = await rawActionDb(ctx.db).run(sql`
+    const result = await ctx.db.runSql(sql`
       DELETE FROM layers
       WHERE id = ${input.id}
         AND tenant_id = ${ctx.actor.tenantId}
@@ -233,7 +232,7 @@ export const deleteLayer = defineAction({
         )
     `);
 
-    if (result.meta.changes === 0) {
+    if (result.changes === 0) {
       // No row deleted: distinguish "no such layer in this tenant" (404) from
       // "layer has experiments" (409) with a follow-up read.
       const [layer] = await ctx.db

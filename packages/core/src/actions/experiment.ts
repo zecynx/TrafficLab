@@ -18,7 +18,6 @@ import type { ReportAlert } from "../reports/compute";
 import {
   ActionError,
   defineAction,
-  rawActionDb,
   type ActionContext,
   type Permission,
 } from "./types";
@@ -219,7 +218,7 @@ function rangeSizeFor(trafficShare: number): number {
   return size;
 }
 
-/** A prepared statement that can be composed into an atomic D1 batch. */
+/** A prepared statement that can be composed into an atomic unit of work. */
 type BatchStatement = BatchItem<"sqlite">;
 
 /**
@@ -423,16 +422,16 @@ export const createExperiment = defineAction<
       isControl: variant.is_control,
     }));
 
-    // A draft holds its range immediately. The whole write is one atomic D1
-    // batch: the experiment row is inserted only while the layer version still
+    // A draft holds its range immediately. The whole write is one atomic unit
+    // of work: the experiment row is inserted only while the layer version still
     // matches the value read above, the children follow that row, and the final
     // counter bump is the canonical optimistic guard. A lost race inserts
     // nothing and surfaces as 409 allocation_conflict, so ranges never overlap.
     // Each raw `SELECT` lists values in the schema's column order (drizzle
     // derives the insert column list from the table definition).
     const createdAt = Math.floor(now.getTime() / 1000);
-    const results = await rawActionDb(ctx.db).batch([
-      ctx.db.insert(experiments).select(sql`
+    const results = await ctx.db.unitOfWork((tx) => [
+      tx.insert(experiments).select(sql`
         SELECT
           ${experimentId}, ${tenantId}, ${layer.id}, ${input.name}, 'draft',
           ${rangeStart}, ${rangeEnd}, ${experimentRow.unallocated}, NULL,
@@ -445,7 +444,7 @@ export const createExperiment = defineAction<
         )
       `),
       ...variantRows.map((variant) =>
-        ctx.db.insert(variants).select(sql`
+        tx.insert(variants).select(sql`
           SELECT
             ${variant.id}, ${experimentId}, ${variant.key}, ${variant.name},
             ${JSON.stringify(variant.payload)}, ${variant.subStart},
@@ -456,7 +455,7 @@ export const createExperiment = defineAction<
           )
         `),
       ),
-      ctx.db.insert(configVersions).select(sql`
+      tx.insert(configVersions).select(sql`
         SELECT
           ${crypto.randomUUID()}, ${experimentId}, 1, 'initial',
           ${JSON.stringify(buildSnapshot(experimentRow, variantRows))},
@@ -466,7 +465,7 @@ export const createExperiment = defineAction<
           WHERE id = ${experimentId} AND tenant_id = ${tenantId}
         )
       `),
-      ctx.db
+      tx
         .update(layers)
         .set({ allocationVersion: sql`${layers.allocationVersion} + 1` })
         .where(
@@ -480,7 +479,7 @@ export const createExperiment = defineAction<
 
     const [allocation, ...tail] = results;
     const bump = tail[tail.length - 1]!;
-    if (allocation.meta.changes === 0 || bump.meta.changes === 0) {
+    if (allocation.changes === 0 || bump.changes === 0) {
       throw new ActionError(409, "allocation_conflict");
     }
 
@@ -830,90 +829,90 @@ export const updateExperiment = defineAction<
       );
     }
 
-    const statements: BatchStatement[] = [
-      ctx.db
-        .update(experiments)
-        .set(
-          // A non-structural edit must not re-write range columns: they were
-          // read earlier and may have moved in the meantime, which would
-          // resurrect a stale range over a competing allocation.
-          rangeChanged
-            ? {
-                name: updatedExperiment.name,
-                unallocated: updatedExperiment.unallocated,
-                rangeStart,
-                rangeEnd,
-              }
-            : {
-                name: updatedExperiment.name,
-                unallocated: updatedExperiment.unallocated,
-              },
-        )
-        .where(and(...updateConditions)),
-    ];
+    const results = await ctx.db.unitOfWork((tx) => {
+      const statements: BatchStatement[] = [
+        tx
+          .update(experiments)
+          .set(
+            // A non-structural edit must not re-write range columns: they were
+            // read earlier and may have moved in the meantime, which would
+            // resurrect a stale range over a competing allocation.
+            rangeChanged
+              ? {
+                  name: updatedExperiment.name,
+                  unallocated: updatedExperiment.unallocated,
+                  rangeStart,
+                  rangeEnd,
+                }
+              : {
+                  name: updatedExperiment.name,
+                  unallocated: updatedExperiment.unallocated,
+                },
+          )
+          .where(and(...updateConditions)),
+      ];
 
-    if (variantsChanged) {
-      statements.push(
-        ctx.db
-          .delete(variants)
-          .where(
-            and(eq(variants.experimentId, experiment.id), allocationGuard),
-          ),
-      );
-      for (const variant of variantRows) {
+      if (variantsChanged) {
         statements.push(
-          ctx.db.insert(variants).select(sql`
-            SELECT
-              ${variant.id}, ${experiment.id}, ${variant.key}, ${variant.name},
-              ${JSON.stringify(variant.payload)}, ${variant.subStart},
-              ${variant.subEnd}, ${variant.isControl ? 1 : 0}
-            WHERE ${allocationGuard}
-          `),
+          tx
+            .delete(variants)
+            .where(
+              and(eq(variants.experimentId, experiment.id), allocationGuard),
+            ),
+        );
+        for (const variant of variantRows) {
+          statements.push(
+            tx.insert(variants).select(sql`
+              SELECT
+                ${variant.id}, ${experiment.id}, ${variant.key}, ${variant.name},
+                ${JSON.stringify(variant.payload)}, ${variant.subStart},
+                ${variant.subEnd}, ${variant.isControl ? 1 : 0}
+              WHERE ${allocationGuard}
+            `),
+          );
+        }
+      }
+
+      const versionId = crypto.randomUUID();
+      statements.push(
+        tx.insert(configVersions).select(sql`
+          SELECT
+            ${versionId}, ${experiment.id}, ${version},
+            ${changes.length > 0 ? changes.join("; ") : "updated"},
+            ${JSON.stringify(buildSnapshot(updatedExperiment, variantRows))},
+            ${Math.floor(now.getTime() / 1000)}
+          WHERE ${allocationGuard}
+        `),
+      );
+
+      if (rangeChanged) {
+        // The layer version bump must only happen when this batch also recorded
+        // its config version: a lost race must not burn an allocation version and
+        // make every later writer look like an allocation conflict. Checking the
+        // per-batch version row id proves the insert above landed (a competing
+        // writer would have inserted its own id at a different slot).
+        statements.push(
+          tx
+            .update(layers)
+            .set({ allocationVersion: sql`${layers.allocationVersion} + 1` })
+            .where(
+              and(
+                eq(layers.id, experiment.layerId),
+                eq(layers.tenantId, tenantId),
+                eq(layers.allocationVersion, guardVersion),
+                statusGuard,
+                sql`EXISTS (
+                  SELECT 1 FROM config_versions WHERE id = ${versionId}
+                )`,
+              ),
+            ),
         );
       }
-    }
 
-    const versionId = crypto.randomUUID();
-    statements.push(
-      ctx.db.insert(configVersions).select(sql`
-        SELECT
-          ${versionId}, ${experiment.id}, ${version},
-          ${changes.length > 0 ? changes.join("; ") : "updated"},
-          ${JSON.stringify(buildSnapshot(updatedExperiment, variantRows))},
-          ${Math.floor(now.getTime() / 1000)}
-        WHERE ${allocationGuard}
-      `),
-    );
+      return statements;
+    });
 
-    if (rangeChanged) {
-      // The layer version bump must only happen when this batch also recorded
-      // its config version: a lost race must not burn an allocation version and
-      // make every later writer look like an allocation conflict. Checking the
-      // per-batch version row id proves the insert above landed (a competing
-      // writer would have inserted its own id at a different slot).
-      statements.push(
-        ctx.db
-          .update(layers)
-          .set({ allocationVersion: sql`${layers.allocationVersion} + 1` })
-          .where(
-            and(
-              eq(layers.id, experiment.layerId),
-              eq(layers.tenantId, tenantId),
-              eq(layers.allocationVersion, guardVersion),
-              statusGuard,
-              sql`EXISTS (
-                SELECT 1 FROM config_versions WHERE id = ${versionId}
-              )`,
-            ),
-          ),
-      );
-    }
-
-    const results = await rawActionDb(ctx.db).batch(
-      statements as unknown as [BatchStatement, ...BatchStatement[]],
-    );
-
-    if (results[0]!.meta.changes === 0) {
+    if (results[0]!.changes === 0) {
       // Nothing was written. Distinguish a lost allocation race from the
       // experiment leaving draft/paused (or disappearing) after the read.
       if (allocationGuarded) {
@@ -991,20 +990,20 @@ export const deleteExperiment = defineAction({
         AND status IN ('draft', 'archived')
     )`;
 
-    const results = await rawActionDb(ctx.db).batch([
-      ctx.db
+    const results = await ctx.db.unitOfWork((tx) => [
+      tx
         .delete(rollups)
         .where(and(eq(rollups.experimentId, experiment.id), deleteGuard)),
-      ctx.db
+      tx
         .delete(experimentMetrics)
         .where(and(eq(experimentMetrics.experimentId, experiment.id), deleteGuard)),
-      ctx.db
+      tx
         .delete(variants)
         .where(and(eq(variants.experimentId, experiment.id), deleteGuard)),
-      ctx.db
+      tx
         .delete(configVersions)
         .where(and(eq(configVersions.experimentId, experiment.id), deleteGuard)),
-      ctx.db
+      tx
         .delete(experiments)
         .where(
           and(
@@ -1015,7 +1014,7 @@ export const deleteExperiment = defineAction({
         ),
     ]);
 
-    if (results[results.length - 1]!.meta.changes === 0) {
+    if (results[results.length - 1]!.changes === 0) {
       // No row deleted: distinguish "row vanished" (404) from "status moved"
       // (409) with a follow-up read.
       const [current] = await ctx.db
@@ -1138,8 +1137,8 @@ async function transitionExperiment(
       AND version = ${version}
   )`;
 
-  const results = await rawActionDb(ctx.db).batch([
-    ctx.db
+  const results = await ctx.db.unitOfWork((tx) => [
+    tx
       .update(experiments)
       .set({ status: rule.to, decision })
       .where(
@@ -1150,7 +1149,7 @@ async function transitionExperiment(
           versionGuard,
         ),
       ),
-    ctx.db.insert(configVersions).select(sql`
+    tx.insert(configVersions).select(sql`
       SELECT
         ${crypto.randomUUID()}, ${experiment.id}, ${version},
         ${changeSummary}, ${JSON.stringify(buildSnapshot(updated, variantRows))},
@@ -1164,7 +1163,7 @@ async function transitionExperiment(
     `),
   ]);
 
-  if (results[0]!.meta.changes === 0) {
+  if (results[0]!.changes === 0) {
     // Nothing was written. Distinguish "row vanished" (404) from "another
     // transition won the race" (409) with a follow-up read.
     const [current] = await ctx.db

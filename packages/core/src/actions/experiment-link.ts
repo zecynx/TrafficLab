@@ -22,7 +22,6 @@ import { resolveLinkToken } from "./link";
 import {
   ActionError,
   defineAction,
-  rawActionDb,
   type ActionContext,
   type Permission,
 } from "./types";
@@ -186,67 +185,67 @@ export const configureQj = defineAction<
     const queriesCsv =
       input.queries_csv ?? existing?.qjQueriesCsv ?? null;
 
-    // The link row and all variant rows commit as one D1 batch: a failure
+    // The link row and all variant rows commit as one unit of work: a failure
     // anywhere leaves the previous configuration fully intact instead of a
     // half-written mix of old and new CSVs.
-    const writes: BatchItem<"sqlite">[] = [
-      ctx.db
-        .insert(experimentLinks)
-        .values({
-          experimentId: experiment.id,
-          linkId,
-          qjEnabled: input.enabled,
-          qjQueriesCsv: queriesCsv,
-        })
-        .onConflictDoUpdate({
-          target: experimentLinks.experimentId,
-          set: {
+    await ctx.db.unitOfWork((tx) => {
+      const writes: BatchItem<"sqlite">[] = [
+        tx
+          .insert(experimentLinks)
+          .values({
+            experimentId: experiment.id,
             linkId,
             qjEnabled: input.enabled,
             qjQueriesCsv: queriesCsv,
-          },
-        }),
-    ];
+          })
+          .onConflictDoUpdate({
+            target: experimentLinks.experimentId,
+            set: {
+              linkId,
+              qjEnabled: input.enabled,
+              qjQueriesCsv: queriesCsv,
+            },
+          }),
+      ];
 
-    if (input.variant_data !== undefined) {
-      const keys = input.variant_data.map((row) => row.variant_key);
-      // Replace the variant set so a removed/renamed variant cannot leave stale
-      // rows behind.
-      writes.push(
-        keys.length === 0
-          ? ctx.db
-              .delete(variantQjData)
-              .where(eq(variantQjData.experimentId, experiment.id))
-          : ctx.db
-              .delete(variantQjData)
-              .where(
-                and(
-                  eq(variantQjData.experimentId, experiment.id),
-                  notInArray(variantQjData.variantKey, keys),
-                ),
-              ),
-      );
-
-      for (const row of input.variant_data) {
+      if (input.variant_data !== undefined) {
+        const keys = input.variant_data.map((row) => row.variant_key);
+        // Replace the variant set so a removed/renamed variant cannot leave
+        // stale rows behind.
         writes.push(
-          ctx.db
-            .insert(variantQjData)
-            .values({
-              experimentId: experiment.id,
-              variantKey: row.variant_key,
-              resultsCsv: row.results_csv,
-            })
-            .onConflictDoUpdate({
-              target: [variantQjData.experimentId, variantQjData.variantKey],
-              set: { resultsCsv: row.results_csv },
-            }),
+          keys.length === 0
+            ? tx
+                .delete(variantQjData)
+                .where(eq(variantQjData.experimentId, experiment.id))
+            : tx
+                .delete(variantQjData)
+                .where(
+                  and(
+                    eq(variantQjData.experimentId, experiment.id),
+                    notInArray(variantQjData.variantKey, keys),
+                  ),
+                ),
         );
-      }
-    }
 
-    await rawActionDb(ctx.db).batch(
-      writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
-    );
+        for (const row of input.variant_data) {
+          writes.push(
+            tx
+              .insert(variantQjData)
+              .values({
+                experimentId: experiment.id,
+                variantKey: row.variant_key,
+                resultsCsv: row.results_csv,
+              })
+              .onConflictDoUpdate({
+                target: [variantQjData.experimentId, variantQjData.variantKey],
+                set: { resultsCsv: row.results_csv },
+              }),
+          );
+        }
+      }
+
+      return writes;
+    });
 
     return { ok: true };
   },

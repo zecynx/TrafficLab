@@ -2,6 +2,7 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DatabaseBatch } from "@trafficlab/core/db/database";
 import { dispatchAction, type Actor } from "../src/actions";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import { actionBase } from "./support/action-base";
@@ -153,21 +154,27 @@ async function seedExperiment(
 }
 
 /**
- * Wrap a drizzle db and record every `batch()` argument. Everything else is
- * bound straight through, so the action sees a normal database.
+ * Wrap a drizzle db and record every `unitOfWork()` statement list. Everything
+ * else is bound straight through, so the action sees a normal database.
  */
 function recordingDb(real: DrizzleDb): {
   db: DrizzleDb;
-  batches: Array<Parameters<DrizzleDb["batch"]>[0]>;
+  batches: DatabaseBatch[][];
 } {
-  const batches: Array<Parameters<DrizzleDb["batch"]>[0]> = [];
-  const realBatch = real.batch.bind(real);
+  type Build = Parameters<DrizzleDb["unitOfWork"]>[0];
+  const batches: DatabaseBatch[][] = [];
+  const realUnitOfWork = real.unitOfWork.bind(real);
   const proxy = new Proxy(real, {
     get(target, prop, receiver) {
-      if (prop === "batch") {
-        return (queries: Parameters<DrizzleDb["batch"]>[0]) => {
-          batches.push(queries);
-          return realBatch(queries);
+      if (prop === "unitOfWork") {
+        return async (build: Build) => {
+          let recorded: readonly DatabaseBatch[] | undefined;
+          const result = await realUnitOfWork((tx) => {
+            recorded = build(tx);
+            return recorded;
+          });
+          if (recorded !== undefined) batches.push([...recorded]);
+          return result;
         };
       }
       const value = Reflect.get(target, prop, receiver);

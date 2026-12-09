@@ -12,7 +12,6 @@ import {
 import {
   ActionError,
   defineAction,
-  rawActionDb,
   type ActionContext,
   type Permission,
 } from "./types";
@@ -372,7 +371,7 @@ export const deleteMetric = defineAction({
     // Atomic guarded delete: the metric is removed only when it belongs to the
     // actor's tenant and is referenced by no experiment link (and no rollup,
     // which would otherwise trip the foreign key and surface as a 500).
-    const result = await rawActionDb(ctx.db).run(sql`
+    const result = await ctx.db.runSql(sql`
       DELETE FROM metric_definitions
       WHERE id = ${input.id}
         AND tenant_id = ${ctx.actor.tenantId}
@@ -384,7 +383,7 @@ export const deleteMetric = defineAction({
         )
     `);
 
-    if (result.meta.changes === 0) {
+    if (result.changes === 0) {
       // No row deleted: distinguish "no such metric in this tenant" (404) from
       // "metric still referenced" (409) with a follow-up read.
       const [metric] = await ctx.db
@@ -442,8 +441,8 @@ export const attachMetric = defineAction<AttachInput, { ok: true }>({
       }
       // Promote the existing link with the same atomic demote+promote batch as
       // a new primary attach, so the UI never has to detach first.
-      await rawActionDb(ctx.db).batch([
-        ctx.db
+      await ctx.db.unitOfWork((tx) => [
+        tx
           .update(experimentMetrics)
           .set({ isPrimary: false })
           .where(
@@ -452,7 +451,7 @@ export const attachMetric = defineAction<AttachInput, { ok: true }>({
               eq(experimentMetrics.isPrimary, true),
             ),
           ),
-        ctx.db
+        tx
           .update(experimentMetrics)
           .set({ isPrimary: true })
           .where(
@@ -481,8 +480,8 @@ export const attachMetric = defineAction<AttachInput, { ok: true }>({
       if (makePrimary && hasPrimary) {
         // Demote the old primary and promote the new one in one transaction, so
         // the partial unique index never observes two primary rows.
-        await rawActionDb(ctx.db).batch([
-          ctx.db
+        await ctx.db.unitOfWork((tx) => [
+          tx
             .update(experimentMetrics)
             .set({ isPrimary: false })
             .where(
@@ -491,7 +490,12 @@ export const attachMetric = defineAction<AttachInput, { ok: true }>({
                 eq(experimentMetrics.isPrimary, true),
               ),
             ),
-          insertLink,
+          tx.insert(experimentMetrics).values({
+            id: crypto.randomUUID(),
+            experimentId: experiment.id,
+            metricId: metric.id,
+            isPrimary: makePrimary,
+          }),
         ]);
       } else {
         await insertLink;

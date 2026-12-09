@@ -1,6 +1,5 @@
-import type { SQLWrapper } from "drizzle-orm";
 import type { ZodType } from "zod";
-import type { Database, DatabaseBatch } from "../db/database";
+import type { Database } from "../db/database";
 import type { MembershipRole } from "../db/schema";
 import type {
   CoreConfig,
@@ -35,28 +34,6 @@ export interface ActionContext {
   passwords: PasswordHasher;
   config: CoreConfig;
   actor: Actor;
-}
-
-/** D1-shaped raw statement result (`batch`/`run` return it today). */
-export interface RawStatementResult {
-  meta: { changes: number };
-}
-
-/**
- * Temporary raw-statement view of the database port still used by action
- * handlers (`batch`/`run`/`all`). Task 5 folds these calls into `Database`
- * ports; until then handlers narrow the port structurally here so the
- * D1-shaped `{ meta: { changes } }` results keep their types.
- */
-export interface RawActionDatabase extends Database {
-  batch(statements: readonly DatabaseBatch[]): Promise<RawStatementResult[]>;
-  run(query: SQLWrapper): Promise<RawStatementResult>;
-  all<T = unknown>(query: SQLWrapper): Promise<T[]>;
-}
-
-/** Narrow a `Database` port to the temporary raw statement surface. */
-export function rawActionDb(db: Database): RawActionDatabase {
-  return db as unknown as RawActionDatabase;
 }
 
 export interface ActionDef<I = unknown, O = unknown> {

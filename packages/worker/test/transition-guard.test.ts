@@ -166,9 +166,9 @@ function actionContext(
 }
 
 /**
- * Wrap a database so `batch` first runs an injected mutation. This reproduces
- * the check-then-act race deterministically: something commits after the action
- * has read its inputs but before it writes.
+ * Wrap a database so `unitOfWork` first runs an injected mutation. This
+ * reproduces the check-then-act race deterministically: something commits after
+ * the action has read its inputs but before it writes.
  */
 function withPreBatch(
   database: DrizzleDb,
@@ -176,10 +176,10 @@ function withPreBatch(
 ): DrizzleDb {
   return new Proxy(database, {
     get(target, property) {
-      if (property === "batch") {
-        return async (queries: unknown) => {
+      if (property === "unitOfWork") {
+        return async (build: Parameters<DrizzleDb["unitOfWork"]>[0]) => {
           await beforeBatch();
-          return (target.batch as (batch: unknown) => Promise<unknown>)(queries);
+          return (target.unitOfWork as typeof target.unitOfWork)(build);
         };
       }
       const value = Reflect.get(target, property);

@@ -10,8 +10,6 @@ import { linkConfigs, type LinkType } from "../db/schema";
 import {
   ActionError,
   defineAction,
-  rawActionDb,
-  type RawStatementResult,
   type ActionContext,
   type Permission,
 } from "./types";
@@ -154,8 +152,9 @@ async function linkIsReferenced(
   db: Database,
   linkId: string,
 ): Promise<boolean> {
-  // Task 5 moves this raw `all` read onto the Database port.
-  const columns = await rawActionDb(db).all<{ name: string }>(
+  // The `experiment_links` table may not exist yet; a raw PRAGMA read is the
+  // portable way to introspect it through the database port.
+  const columns = await db.allSql<{ name: string }>(
     sql`PRAGMA table_info(experiment_links)`,
   );
   if (!columns.some((column) => column.name === "link_id")) {
@@ -296,7 +295,7 @@ export const updateLink = defineAction<
       return { ok: true };
     }
 
-    const result = await ctx.db
+    const updated = await ctx.db
       .update(linkConfigs)
       .set(updates)
       .where(
@@ -304,10 +303,11 @@ export const updateLink = defineAction<
           eq(linkConfigs.id, input.id),
           eq(linkConfigs.tenantId, ctx.actor.tenantId),
         ),
-      );
+      )
+      .returning({ id: linkConfigs.id });
 
     // A concurrent delete between the read and write still maps to 404.
-    if ((result as RawStatementResult).meta.changes === 0) {
+    if (updated.length === 0) {
       throw new ActionError(404, "not_found");
     }
 
@@ -343,16 +343,17 @@ export const deleteLink = defineAction<{ id: string }, { ok: true }>({
       throw new ActionError(409, "link_in_use");
     }
 
-    const result = await ctx.db
+    const deleted = await ctx.db
       .delete(linkConfigs)
       .where(
         and(
           eq(linkConfigs.id, input.id),
           eq(linkConfigs.tenantId, ctx.actor.tenantId),
         ),
-      );
+      )
+      .returning({ id: linkConfigs.id });
 
-    if ((result as RawStatementResult).meta.changes === 0) {
+    if (deleted.length === 0) {
       throw new ActionError(404, "not_found");
     }
 

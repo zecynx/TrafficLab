@@ -5,8 +5,6 @@ import { apiTokens, users } from "../db/schema";
 import {
   ActionError,
   defineAction,
-  rawActionDb,
-  type RawStatementResult,
   type Actor,
   type Permission,
 } from "./types";
@@ -63,7 +61,7 @@ export const createToken = defineAction<
     // Atomic insert guarded by the user's active-token count, so concurrent
     // creators cannot exceed API_TOKEN_LIMIT and revoked tokens never consume
     // quota. `created_at` falls back to its `unixepoch()` default.
-    const result = await rawActionDb(ctx.db).run(sql`
+    const result = await ctx.db.runSql(sql`
       INSERT INTO api_tokens (id, tenant_id, user_id, name, prefix, token_hash)
       SELECT ${id}, ${tenantId}, ${userId}, ${input.name}, ${prefix}, ${tokenHash}
       WHERE (
@@ -72,7 +70,7 @@ export const createToken = defineAction<
       ) < ${API_TOKEN_LIMIT}
     `);
 
-    if ((result as RawStatementResult).meta.changes === 0) {
+    if (result.changes === 0) {
       throw new ActionError(429, "token_limit");
     }
 
@@ -149,7 +147,7 @@ export const revokeToken = defineAction({
       throw new ActionError(404, "not_found");
     }
 
-    const result = await ctx.db
+    const revoked = await ctx.db
       .update(apiTokens)
       .set({ revokedAt: new Date() })
       .where(
@@ -158,10 +156,11 @@ export const revokeToken = defineAction({
           eq(apiTokens.tenantId, ctx.actor.tenantId),
           isNull(apiTokens.revokedAt),
         ),
-      );
+      )
+      .returning({ id: apiTokens.id });
 
     // No matching live token: already revoked, or belongs to another tenant.
-    if ((result as RawStatementResult).meta.changes === 0) {
+    if (revoked.length === 0) {
       throw new ActionError(404, "not_found");
     }
 

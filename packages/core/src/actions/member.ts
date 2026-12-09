@@ -10,12 +10,11 @@ import {
 import {
   ActionError,
   defineAction,
-  rawActionDb,
   type ActionContext,
   type Permission,
 } from "./types";
 
-/** A prepared statement that can be composed into an atomic D1 batch. */
+/** A prepared statement that can be composed into an atomic unit of work. */
 type BatchStatement = BatchItem<"sqlite">;
 
 /** Member management is reserved for tenant admins. */
@@ -84,14 +83,14 @@ export const inviteMember = defineAction<
     const passwordHash = await ctx.passwords.hash(initialPassword);
 
     try {
-      await rawActionDb(ctx.db).batch([
-        ctx.db.insert(users).values({
+      await ctx.db.unitOfWork((tx) => [
+        tx.insert(users).values({
           id,
           email: input.email,
           name: input.name,
           passwordHash,
         }),
-        ctx.db.insert(memberships).values({
+        tx.insert(memberships).values({
           id: crypto.randomUUID(),
           userId: id,
           tenantId: ctx.actor.tenantId,
@@ -254,54 +253,54 @@ export const updateMember = defineAction<
     const adminGuard = lastAdminGuard(ctx.actor.tenantId, input.id);
 
     // Role and status live in different tables, so a request that changes both
-    // needs two guarded statements in one D1 batch. The status guard runs
+    // needs two guarded statements in one unit of work. The status guard runs
     // after a role demotion and therefore passes once the target is no longer
     // an admin; if the role guard refuses, the status guard refuses too
     // because the target is still the sole active admin. The two statements
     // therefore commit together or change nothing. The name write stays
-    // outside this batch because it is never part of the last-admin guard.
-    const guarded: BatchStatement[] = [];
+    // outside this unit of work because it is never part of the last-admin
+    // guard.
+    const results = await ctx.db.unitOfWork((tx) => {
+      const guarded: BatchStatement[] = [];
 
-    if (input.role !== undefined && input.role !== member.role) {
-      guarded.push(
-        ctx.db
-          .update(memberships)
-          .set({ role: input.role })
-          .where(
-            and(
-              eq(memberships.userId, input.id),
-              eq(memberships.tenantId, ctx.actor.tenantId),
-              adminGuard,
+      if (input.role !== undefined && input.role !== member.role) {
+        guarded.push(
+          tx
+            .update(memberships)
+            .set({ role: input.role })
+            .where(
+              and(
+                eq(memberships.userId, input.id),
+                eq(memberships.tenantId, ctx.actor.tenantId),
+                adminGuard,
+              ),
             ),
-          ),
-      );
-    }
-
-    if (input.status !== undefined && input.status !== member.status) {
-      guarded.push(
-        ctx.db
-          .update(users)
-          .set(
-            input.status === "disabled"
-              ? {
-                  status: input.status,
-                  // Disabling revokes live sessions; re-enabling must not
-                  // reset the counter (that would revive them).
-                  sessionVersion: sql`${users.sessionVersion} + 1`,
-                }
-              : { status: input.status },
-          )
-          .where(and(eq(users.id, input.id), adminGuard)),
-      );
-    }
-
-    if (guarded.length > 0) {
-      const results = await rawActionDb(ctx.db).batch(
-        guarded as unknown as [BatchStatement, ...BatchStatement[]],
-      );
-      if (results.some((result) => result.meta.changes === 0)) {
-        throw new ActionError(409, "last_admin");
+        );
       }
+
+      if (input.status !== undefined && input.status !== member.status) {
+        guarded.push(
+          tx
+            .update(users)
+            .set(
+              input.status === "disabled"
+                ? {
+                    status: input.status,
+                    // Disabling revokes live sessions; re-enabling must not
+                    // reset the counter (that would revive them).
+                    sessionVersion: sql`${users.sessionVersion} + 1`,
+                  }
+                : { status: input.status },
+            )
+            .where(and(eq(users.id, input.id), adminGuard)),
+        );
+      }
+
+      return guarded;
+    });
+
+    if (results.some((result) => result.changes === 0)) {
+      throw new ActionError(409, "last_admin");
     }
 
     // The name lives on `users` and is never part of the last-admin guard, so
@@ -399,8 +398,8 @@ export const disableMember = defineAction({
     // The shared last-admin predicate makes this legacy path as safe as
     // `member.update`: two admins disabling each other concurrently leave one
     // active, and the loser gets `409 last_admin`.
-    const results = await rawActionDb(ctx.db).batch([
-      ctx.db
+    const results = await ctx.db.unitOfWork((tx) => [
+      tx
         .update(users)
         .set({
           status: "disabled",
@@ -413,7 +412,7 @@ export const disableMember = defineAction({
           ),
         ),
     ]);
-    if (results[0]?.meta.changes === 0) {
+    if (results[0]?.changes === 0) {
       throw new ActionError(409, "last_admin");
     }
 
